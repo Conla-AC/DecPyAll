@@ -1,7 +1,10 @@
 """Explicit interpreter provenance, including patch releases and binary hashes."""
 
+import ast
 import hashlib
 import json
+import os
+import re
 import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -12,12 +15,58 @@ _PROBE = """import binascii,json,sys
 try:
     import importlib.util as util
     magic = util.MAGIC_NUMBER
-except ImportError:
+except (ImportError, AttributeError):
     import imp
     magic = imp.get_magic()
 print(json.dumps({'release': list(sys.version_info[:3]), 'build': sys.version,
                   'magic_hex': binascii.hexlify(magic).decode('ascii')}))
 """
+
+_EARLY_PROBE = """import sys
+print(repr(sys.version))
+try:
+    magic=''
+    if sys.version[:3] != '1.0' and sys.version[:3] != '1.1':
+        import imp
+        magic=imp.get_magic()
+except:
+    magic=''
+for c in magic:
+    sys.stdout.write('%02x' % ord(c))
+print('')
+"""
+
+
+def _early_identity(executable):
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.upper().startswith("PYTHON")
+    }
+    run = subprocess.run(
+        [str(executable), "-c", _EARLY_PROBE],
+        capture_output=True,
+        timeout=15,
+        check=False,
+        env=environment,
+    )
+    if run.returncode:
+        raise DecompilationError("Interpreter provenance probe failed")
+    lines = run.stdout.decode("ascii").splitlines()
+    if len(lines) != 2:
+        raise ValueError("Invalid historical interpreter response")
+    build = ast.literal_eval(lines[0])
+    if type(build) is not str:
+        raise ValueError("Invalid historical interpreter build")
+    match = re.match(r"(\d+)\.(\d+)(?:\.(\d+))?", build)
+    if match is None:
+        raise ValueError("Invalid historical interpreter version")
+    release = tuple(int(value or "0") for value in match.groups())
+    magic = lines[1]
+    if not magic and release[:2] in {(1, 0), (1, 1)}:
+        # Official import.c values; these releases have no imp.get_magic.
+        magic = {(1, 0): "02999900", (1, 1): "03999900"}[release[:2]]
+    return {"release": list(release), "build": build, "magic_hex": magic}
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,9 +97,9 @@ def probe_interpreter(executable: Path) -> InterpreterIdentity:
             timeout=15,
             check=False,
         )
-        if run.returncode:
-            raise DecompilationError("Interpreter provenance probe failed")
-        payload = json.loads(run.stdout)
+        payload = (
+            _early_identity(executable) if run.returncode else json.loads(run.stdout)
+        )
         release = payload["release"]
         magic = payload["magic_hex"]
         if (
@@ -64,7 +113,11 @@ def probe_interpreter(executable: Path) -> InterpreterIdentity:
         ):
             raise ValueError("Invalid version identity response")
         return InterpreterIdentity(
-            tuple(release), payload["build"], magic, str(executable), digest
+            tuple(release),
+            payload["build"],
+            magic,
+            str(executable),
+            digest,
         )
     except DecompilationError:
         raise

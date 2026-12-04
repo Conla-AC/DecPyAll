@@ -1,5 +1,7 @@
 """Strict protocol validation; a reported success must match exact input identity."""
 
+from __future__ import annotations
+
 from pydecall.core.errors import DecompilationError
 
 

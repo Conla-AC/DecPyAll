@@ -500,7 +500,29 @@ def _render(
                 lines.append("(" + ", ".join(names) + ") = (" + values + ")")
                 stack.clear()
                 continue
-        if op == "IMPORT_NAME":
+        if op in {"SETUP_FINALLY", "SETUP_EXCEPT"}:
+            if stack:
+                raise DecompilationError(
+                    "Historical protected block has a live expression stack"
+                )
+            from pydecall.backends.block_regions import render_setup
+
+            region, index = render_setup(
+                instructions,
+                index - 1,
+                end,
+                lambda items, begin, finish, expression=False: _render(
+                    items,
+                    offsets,
+                    begin,
+                    finish,
+                    module=module,
+                    private_class=private_class,
+                    expression_only=expression,
+                ),
+            )
+            lines.extend(region)
+        elif op == "IMPORT_NAME":
             from pydecall.backends.import_regions import render_import
 
             imported = stack.pop()

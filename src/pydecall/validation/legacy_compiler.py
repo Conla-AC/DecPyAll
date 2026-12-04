@@ -41,12 +41,16 @@ def compiler_script(version: tuple[int, int]) -> str:
         }[version[1]]
         literal = repr(magic)[1:]
         release = f"1.{version[1]}"
+        emit = (
+            "for c in data:\n    print '%02x' % ord(c),\n"
+            if version == (1, 1)
+            else "for c in data:\n    sys.stdout.write('%02x' % ord(c))\n"
+        )
         return (
             "import marshal,sys\n"
             f"if sys.version[:3] != '{release}': sys.exit(2)\n"
             "code=compile(sys.stdin.read(),'<recovered>','exec')\n"
-            f"data={literal}+'\\0\\0\\0\\0'+marshal.dumps(code)\n"
-            "for c in data:\n    sys.stdout.write('%02x' % ord(c))\n"
+            f"data={literal}+'\\0\\0\\0\\0'+marshal.dumps(code)\n" + emit
         )
     padding = 4 if version < (3, 3) else 8 if version < (3, 7) else 12
     if version[0] == 2:
@@ -103,7 +107,9 @@ def compile_legacy_source(
     if completed.returncode:
         raise DecompilationError("Target interpreter compilation failed")
     wire_limit = (
-        2 * MAX_INPUT_BYTES if version[0] == 1 else 4 * ((MAX_INPUT_BYTES + 2) // 3)
+        (3 if version == (1, 1) else 2) * MAX_INPUT_BYTES
+        if version[0] == 1
+        else 4 * ((MAX_INPUT_BYTES + 2) // 3)
     )
     if len(completed.stdout) > wire_limit:
         raise DecompilationError("Target compiler payload exceeds limit")

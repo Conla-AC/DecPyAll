@@ -82,7 +82,7 @@ def render_mixed_region(instructions, entries, render):
             or edge.depth != 1
             or not edge.lasti
             or instructions[handler].opname != "PUSH_EXC_INFO"
-            or [(i.opname, i.arg) for i in instructions[end - 1 :]]
+            or [(i.opname, i.arg) for i in instructions[end - 1 : end + 3]]
             != [("RERAISE", 0), ("COPY", 3), ("POP_EXCEPT", None), ("RERAISE", 1)]
         ):
             raise ValueError("Outer unwind trailer is not canonical")
@@ -90,6 +90,13 @@ def render_mixed_region(instructions, entries, render):
             key for item in instructions[handler + 1 : end - 1] for key in _parts(item)
         ]
         if cleanup + 3 < handler:
+            from pydecall.backends.mixed_shared_join import render_shared_join
+
+            shared = render_shared_join(
+                instructions, region, inner_edges, first, cleanup, handler, end, render
+            )
+            if shared is not None:
+                return shared
             from pydecall.backends.mixed_continuations import render_external_join
 
             return render_external_join(

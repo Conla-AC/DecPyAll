@@ -13,6 +13,12 @@ def legacy_constant_key(value, code_key):
         return "frozenset", frozenset(
             legacy_constant_key(item, code_key) for item in value
         )
+    if type(value) is dict:
+        # Python 1.0/1.1 put the fast-local name/index mapping in co_consts.
+        return "historical_dict", tuple(
+            (legacy_constant_key(key, code_key), legacy_constant_key(item, code_key))
+            for key, item in value.items()
+        )
     if type(value).__module__ == "xdis.cross_types":
         from xdis.cross_types import LongTypeForPython3, UnicodeForPython3
 

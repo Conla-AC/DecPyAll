@@ -12,6 +12,7 @@ from pathlib import Path
 
 from pydecall.core.compat import dataclass
 from pydecall.core.errors import DecompilationError
+from pydecall.frontend.headers import inspect_header
 from pydecall.frontend.pyc import MAX_INPUT_BYTES
 from pydecall.validation.interpreters import probe_interpreter
 from pydecall.validation.worker_protocol import checked_response
@@ -35,17 +36,17 @@ def decompile_with_worker(path: Path, *, pool=None) -> WorkerResult | None:
     Matching magic selects an interpreter, not the original input's patch release.
     The reported full release describes the interpreter that verified the result.
     """
-    configured = [
-        (version, os.environ[f"PYDECALL_PYTHON_{version[0]}_{version[1]}"])
-        for version in ((3, 9), (3, 10), (3, 11), (3, 12), (3, 13), (3, 14), (3, 15))
-        if os.environ.get(f"PYDECALL_PYTHON_{version[0]}_{version[1]}")
-    ]
-    if not configured:
-        return None
     with path.open("rb") as stream:
         data = stream.read(MAX_INPUT_BYTES + 1)
     if len(data) > MAX_INPUT_BYTES:
         raise DecompilationError("PYC exceeds 32 MiB limit")
+    header = inspect_header(data)
+    configured = [
+        (version, os.environ[f"PYDECALL_PYTHON_{version[0]}_{version[1]}"])
+        for version in header.versions
+        if (3, 8) <= version <= (3, 15)
+        and os.environ.get(f"PYDECALL_PYTHON_{version[0]}_{version[1]}")
+    ]
     for version, executable in configured:
         try:
             resolved = Path(executable).resolve(strict=True)

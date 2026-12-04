@@ -22,9 +22,18 @@ def _native_effect(opcode: int, arg: int | None, jump: bool) -> int:
 def decode_native(code: types.CodeType) -> DecodedCode:
     """Decode the running CPython version, including real inline-cache spans."""
     version = sys.version_info[:2]
-    if version not in {(3, 9), (3, 10), (3, 11), (3, 12), (3, 13), (3, 14), (3, 15)}:
+    if version not in {
+        (3, 8),
+        (3, 9),
+        (3, 10),
+        (3, 11),
+        (3, 12),
+        (3, 13),
+        (3, 14),
+        (3, 15),
+    }:
         raise DecompilationError(
-            "Native normalized decoder currently requires Python 3.9 through 3.15"
+            "Native normalized decoder currently requires Python 3.8 through 3.15"
         )
     if len(code.co_code) % 2:
         raise DecompilationError("Truncated wordcode")
