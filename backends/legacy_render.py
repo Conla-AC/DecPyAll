@@ -7,6 +7,7 @@ import types
 from contextlib import redirect_stdout
 from functools import lru_cache
 
+from pydecall.backends.legacy_complex import ComplexLiteral, complex_literal
 from pydecall.backends.legacy_docstrings import restore_docstring_literals
 from pydecall.core.errors import DecompilationError
 
@@ -44,12 +45,14 @@ def _unicode_literal_type():
     return UnicodeLiteral
 
 
-def render_copy(value, version, memo=None):
-    """Copy code/constant containers; change only the Unicode source renderer."""
+def render_copy(value, version, memo=None, constants=(), index=None):
+    """Copy code/constant containers; preserve their target literal spelling."""
     from xdis.cross_types import LongTypeForPython3, UnicodeForPython3
 
     if memo is None:
         memo = {}
+    if type(value) is complex:
+        return ComplexLiteral(value, complex_literal(value, constants, index))
     if id(value) in memo:
         return memo[id(value)]
     if type(value) is UnicodeForPython3:
@@ -63,7 +66,8 @@ def render_copy(value, version, memo=None):
         if isinstance(value, types.CodeType):
             result = value.replace(
                 co_consts=tuple(
-                    render_copy(item, version, memo) for item in value.co_consts
+                    render_copy(item, version, memo, value.co_consts, index)
+                    for index, item in enumerate(value.co_consts)
                 )
             )
         else:
@@ -72,9 +76,14 @@ def render_copy(value, version, memo=None):
                 raise DecompilationError("Portable code copy aliases original")
             memo[id(value)] = result
             result.co_consts = tuple(
-                render_copy(item, version, memo) for item in value.co_consts
+                render_copy(item, version, memo, value.co_consts, index)
+                for index, item in enumerate(value.co_consts)
             )
             if version < (1, 3):
+                if result.co_name is None:
+                    # Recognition copy only: exact verification retains the
+                    # historical None name from the input and rebuilt code.
+                    result.co_name = "<lambda>"
                 raw = bytes(value.co_code)
                 offset = 0
                 local_names = None
@@ -110,9 +119,11 @@ def render_copy(value, version, memo=None):
                         break
                     offset += 3
     elif type(value) is tuple:
-        result = tuple(render_copy(item, version, memo) for item in value)
+        result = tuple(render_copy(item, version, memo, constants) for item in value)
     elif type(value) is frozenset:
-        result = frozenset(render_copy(item, version, memo) for item in value)
+        result = frozenset(
+            render_copy(item, version, memo, constants) for item in value
+        )
     else:
         result = value
     memo[id(value)] = result
@@ -171,6 +182,17 @@ def _deparser():
                 for token in tokens:
                     if token.op == scanner.opc.UNPACK_LIST:
                         token.kind = f"UNPACK_LIST_{token.attr}"
+                if version < (1, 3):
+                    for index, token in enumerate(tokens[1:-1], 1):
+                        if (
+                            token.kind == "UNARY_CALL"
+                            and tokens[index - 1].kind == "BUILD_FUNCTION"
+                            and tokens[index + 1].kind == "BUILD_CLASS"
+                        ):
+                            # Before 1.3 the compiler invoked the class body
+                            # with UNARY_CALL; the parser names this zero-arg call.
+                            token.kind = "CALL_FUNCTION_0"
+                            token.attr = token.pattr = 0
                 return tokens, customize
 
             scanner.parent_ingest = parent_ingest
@@ -207,11 +229,22 @@ def _deparser():
 @lru_cache(maxsize=1)
 def _walker_type():
     from uncompyle6.semantics.pysource import SourceWalker
+    from uncompyle6.util import better_repr
+
+    def literal_repr(value, version):
+        if isinstance(value, ComplexLiteral):
+            return repr(value)
+        if isinstance(value, tuple):
+            body = ", ".join(literal_repr(item, version) for item in value)
+            return "(" + body + (",)" if len(value) == 1 else ")")
+        return better_repr(value, version)
 
     def scoped(function, token, memo):
         if function in memo:
             return memo[function]
         namespace = dict(function.__globals__, Token=token)
+        if "better_repr" in namespace:
+            namespace["better_repr"] = literal_repr
         result = types.FunctionType(
             function.__code__,
             namespace,
@@ -238,6 +271,7 @@ def _walker_type():
                 seen.add(name)
                 if isinstance(function, types.FunctionType) and (
                     "Token" in function.__code__.co_names
+                    or "better_repr" in function.__code__.co_names
                     or name in {"make_function", "transform"}
                 ):
                     setattr(
@@ -252,11 +286,16 @@ def _walker_type():
             scoped(SourceWalker.__init__, scanner.Token, memo)(
                 self, version, out, scanner, **options
             )
+            if version < (1, 3):
+                from uncompyle6.parser import nop_func
+
+                self.p.addRule("lambda_body ::= LOAD_LAMBDA BUILD_FUNCTION", nop_func)
+                self.p.addRule("args ::= UNPACK_ARG", nop_func)
             bind_methods(self, scanner.Token, memo)
             bind_methods(self.treeTransform, scanner.Token, memo)
 
         def n_LOAD_CONST(self, node):
-            literal_types = (_ByteLiteral, _unicode_literal_type())
+            literal_types = (_ByteLiteral, _unicode_literal_type(), ComplexLiteral)
             value = node.pattr
             if not isinstance(value, literal_types):
                 value = node.attr
@@ -266,6 +305,57 @@ def _walker_type():
             else:
                 super().n_LOAD_CONST(node)
 
+        def build_ast(self, *args, **options):
+            function = scoped(SourceWalker.build_ast, self.scanner.Token, {})
+            tree = function(self, *args, **options)
+            if self.version <= (1, 4) and tree == "stmts":
+                code = args[2] if len(args) > 2 else options.get("code")
+                constants = getattr(code, "co_consts", ())
+                has_doc_owner = bool(getattr(code, "co_flags", 0) & 1)
+                for index, statement in enumerate(tree):
+                    item = statement[0] if statement == "sstmt" else statement
+                    if item.kind in {"docstring", "args", "star_args", "varargs"}:
+                        has_doc_owner = True
+                        continue
+                    if (
+                        has_doc_owner
+                        and item == "doc_junk"
+                        and constants
+                        and item[0].pattr == constants[0]
+                    ):
+                        # These compilers emit the leading docstring's
+                        # LOAD_CONST/POP_TOP as well as storing __doc__.
+                        # Emitting that expression again duplicates the pair.
+                        del tree[index]
+                    break
+            if self.version < (1, 3) and tree == "stmts" and tree:
+                header = tree[0]
+                if header == "args" and len(header) == 1 and header[0].attr == 0:
+                    from uncompyle6.parsers.treenode import SyntaxTree
+
+                    header[:] = [None, header[0], SyntaxTree("args_store", [])]
+                if (
+                    header.kind in {"args", "star_args", "varargs"}
+                    and len(header) == 3
+                    and header[2] == "STORE_FAST"
+                ):
+                    from uncompyle6.parsers.treenode import SyntaxTree
+
+                    # The parser collapses a singleton args_store, while
+                    # make_function1 expects that container to recover names.
+                    header[2] = SyntaxTree("args_store", [header[2]])
+            return tree
+
+        def n_print_expr_stmt(self, node):
+            # Historical expression statements themselves emit PRINT_EXPR;
+            # writing a print statement would add PRINT_ITEM/PRINT_NEWLINE.
+            self.template_engine(("%|%c\n", 0), node)
+            self.prune()
+
+        def n_doc_junk(self, node):
+            self.template_engine(("%|%c\n", 0), node)
+            self.prune()
+
         def n_docstring(self, node):
             value = node[0].attr
             if isinstance(value, (_ByteLiteral, _unicode_literal_type())):
@@ -273,6 +363,28 @@ def _walker_type():
                 self.prune()
             else:
                 super().n_docstring(node)
+
+        def build_class(self, code):
+            function = SourceWalker.build_class
+            if (2, 2) <= self.version <= (2, 4):
+                namespace = dict(function.__globals__)
+                template = namespace["NAME_MODULE"]
+                implicit = copy.copy(template)
+                implicit[0] = copy.copy(template[0])
+                implicit[0][0] = copy.copy(template[0][0])
+                # These compilers load the implicit module name globally.
+                # Match only the first compiler-generated class statement;
+                # an explicit user assignment later in the body remains.
+                implicit[0][0].kind = "LOAD_GLOBAL"
+                namespace["NAME_MODULE"] = implicit
+                function = types.FunctionType(
+                    function.__code__,
+                    namespace,
+                    function.__name__,
+                    function.__defaults__,
+                    function.__closure__,
+                )
+            return function(self, code)
 
     return LiteralWalker
 

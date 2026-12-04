@@ -1,0 +1,24 @@
+{
+  "test_class_bodies_with_real_compilers": {
+    "methods": "class Box:\n    def __init__(self,x):\n        self.value=x\n    def get(self):\n        return self.value\n",
+    "inheritance": "class Child(Base):\n    value=3\n    def f(self,x):\n        return self.value+x\n",
+    "private_attribute": "class Box:\n    def f(self,x):\n        self.__value=x\n        return self.__value\n",
+    "explicit_module": "class Box:\n    __module__=custom_module\n    def f(self):\n        return self.value\n",
+    "documented": "class Box:\n    'body documentation'\n    def f(self):\n        'method documentation'\n        return 1\n",
+    "nested_class": "class Box:\n    class Inner:\n        value=1\n    def f(self):\n        return self.Inner\n"
+  },
+  "test_anonymous_code_with_real_compilers": {
+    "argument": "def f(xs):\n    return consume(lambda x:x+1,xs)\n",
+    "two_arguments": "def f(xs):\n    return consume(lambda x,y:x*y,xs)\n",
+    "no_arguments": "def f():\n    return lambda: 1\n",
+    "nested_lambda": "def f():\n    return lambda x: (lambda y:x+y)\n"
+  },
+  "test_real_target_recompilation": {
+    "integer_real": "def f(x):\n    return x+(1+2j)\n",
+    "float_real": "def f(x):\n    return x+(1.0+2j)\n",
+    "negative_imaginary": "def f(x):\n    return x-2j\n",
+    "shadowed_name": "complex=shadow\ndef f(x):\n    return x+(1+2j)\n",
+    "constant_tuple": "def f():\n    return (1+2j,3j)\n",
+    "nested_float_tuple": "def f():\n    return ((1.0+2j,),3j)\n"
+  }
+}
