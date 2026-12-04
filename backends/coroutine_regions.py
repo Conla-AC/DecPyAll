@@ -52,7 +52,11 @@ def _normal_heights(items, offsets, begin, entries=(), implicit_handler=None):
     return heights
 
 
-def prepare_coroutine(items, entries):
+def prepare_coroutine(items, entries, *, frame_kind="coroutine"):
+    if sys.version_info[:2] < (3, 12):
+        from pydecall.backends.historical_coroutines import prepare_historical_frame
+
+        return prepare_historical_frame(items, entries, frame_kind)
     offsets = {item.offset: i for i, item in enumerate(items)}
     try:
         prefix = 0
@@ -95,8 +99,8 @@ def prepare_coroutine(items, entries):
         for index, item in enumerate(items):
             if item.opname != "GET_AWAITABLE":
                 continue
-            if item.arg != 0:
-                raise ValueError("Async context await protocol not modeled")
+            if item.arg not in {0, 1, 2}:
+                raise ValueError("Await conversion kind differs")
             cursor = index + 1
             if sys.version_info[:2] >= (3, 15):
                 if items[cursor].opname != "PUSH_NULL":

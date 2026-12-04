@@ -48,19 +48,43 @@ def main() -> int:
         type=Path,
         help="Use this trusted interpreter, including its exact patch release",
     )
+    parser.add_argument(
+        "--validate",
+        action="store_true",
+        help="Compile and verify the bounded built-in smoke corpus",
+    )
     args = parser.parse_args()
+    if args.validate and args.versions:
+        parser.error("--validate cannot be combined with --versions")
     if args.versions:
         print(json.dumps(compatibility(), indent=2))
         return 0
-    if not args.input:
+    if not args.input and not args.validate:
         parser.error("provide a PYC file or directory")
     try:
+        if args.validate:
+            if args.input or args.output or args.inspect:
+                parser.error(
+                    "--validate accepts --python and --report without PYC inputs"
+                )
+            from pydecall.validation.corpus import validate_corpus
+
+            compiler = args.python or Path(sys.executable)
+            if args.report and args.report.resolve() == compiler.resolve():
+                raise DecompilationError("Report path collides with the compiler")
+            report = validate_corpus(compiler)
+            text = json.dumps(report, indent=2) + "\n"
+            if args.report:
+                _atomic_write(args.report, text)
+            else:
+                sys.stdout.write(text)
+            return 1 if report["failed"] else 0
+        selected_interpreter = None
         if args.python:
             from pydecall.validation.interpreters import probe_interpreter
 
             identity = probe_interpreter(args.python)
-            major, minor = identity.release[:2]
-            os.environ[f"PYDECALL_PYTHON_{major}_{minor}"] = identity.executable
+            selected_interpreter = identity.executable
         paths = []
         seen = set()
         destinations = {}
@@ -113,7 +137,7 @@ def main() -> int:
             return 0
         report = []
         failed = 0
-        for item in decompile_many(paths):
+        for item in decompile_many(paths, interpreter=selected_interpreter):
             record = {"path": str(item.path), "verified": item.result is not None}
             if item.result is None:
                 failed += 1

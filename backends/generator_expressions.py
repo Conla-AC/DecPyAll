@@ -1,11 +1,9 @@
-"""Recognize one synchronous generator-expression loop and its suspension frame."""
+"""Validate a synchronous generator-expression frame and its ordered clauses."""
 
 import inspect
 import sys
 
 from pydecall.backends.generator_regions import prepare_generator
-from pydecall.backends.loop_bindings import loop_binding
-from pydecall.backends.loop_regions import normal_for_exit
 from pydecall.core.errors import DecompilationError
 from pydecall.frontend.instructions import decode_native
 
@@ -30,8 +28,8 @@ def render_generator_expression(code, iterable, render, *, private_class=None):
     offsets = {item.offset: i for i, item in enumerate(items)}
     try:
         heads = [i for i, item in enumerate(items) if item.opname == "FOR_ITER"]
-        if len(heads) != 1:
-            raise ValueError("Nested generator loops not modeled")
+        if not heads:
+            raise ValueError("Generator loop is missing")
         head = heads[0]
         if not eager:
             argument = head - 2 if items[head - 1].opname == "GET_ITER" else head - 1
@@ -40,97 +38,10 @@ def render_generator_expression(code, iterable, render, *, private_class=None):
                 or items[argument].argval != ".0"
             ):
                 raise ValueError("Generator iterator argument differs")
-        stop = offsets[items[head].jump_target]
-        view, body, target = loop_binding(items, head + 1, stop)
-        yields = [i for i in range(body, stop) if items[i].opname == "YIELD_VALUE"]
-        if len(yields) != 1:
-            raise ValueError("Generator yield count differs")
-        yield_index = yields[0]
-        if (
-            items[yield_index + 1].opname != "RESUME"
-            or items[yield_index + 2].opname != "POP_TOP"
-            or items[yield_index + 3].opname
-            not in {"JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT"}
-            or items[yield_index + 3].jump_target != items[head].offset
-            or yield_index + 4 != stop
-        ):
-            raise ValueError("Generator suspension continuation differs")
-        branches = [
-            i
-            for i in range(body, yield_index)
-            if items[i].opname.startswith("POP_JUMP")
-        ]
-        condition = ""
-        element = body
+        from pydecall.backends.generator_clauses import render_generator_clauses
 
-        def expression(begin, finish):
-            return render(
-                view,
-                offsets,
-                begin,
-                finish,
-                module=False,
-                private_class=private_class,
-                expression_only=True,
-            )[0]
-
-        if branches:
-            if len(branches) != 1:
-                raise ValueError("Multiple generator filters not modeled")
-            branch = branches[0]
-            condition = expression(body, branch)
-            destination = offsets[items[branch].jump_target]
-            if (
-                items[branch].opname == "POP_JUMP_IF_FALSE"
-                and destination == yield_index + 3
-            ):
-                element = branch + 1
-            elif (
-                items[branch].opname == "POP_JUMP_IF_TRUE"
-                and branch < destination < yield_index
-            ):
-                element = destination
-                skipped = [
-                    i for i in items[branch + 1 : element] if i.opname != "NOT_TAKEN"
-                ]
-                if (
-                    len(skipped) != 1
-                    or skipped[0].opname != "JUMP_BACKWARD"
-                    or skipped[0].jump_target != items[head].offset
-                ):
-                    raise ValueError("Generator filter continuation differs")
-            else:
-                raise ValueError("Generator filter branch not modeled")
-        after = normal_for_exit(items, stop, len(items))
-        tail = [
-            i
-            for i in items[after:]
-            if i.opname not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
-        ]
-        if not (
-            (
-                len(tail) == 1
-                and tail[0].opname == "RETURN_CONST"
-                and tail[0].argval is None
-            )
-            or (
-                len(tail) == 2
-                and tail[0].opname in {"LOAD_CONST", "LOAD_COMMON_CONSTANT"}
-                and tail[0].argval is None
-                and tail[1].opname == "RETURN_VALUE"
-            )
-        ):
-            raise ValueError("Generator terminal return differs")
-        suffix = " if " + condition if condition else ""
-        return (
-            "("
-            + expression(element, yield_index)
-            + " for "
-            + target
-            + " in "
-            + str(iterable)
-            + suffix
-            + ")"
+        return render_generator_clauses(
+            items, offsets, heads, iterable, render, private_class
         )
     except (ValueError, KeyError, IndexError) as exc:
         raise DecompilationError(

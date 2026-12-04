@@ -15,19 +15,38 @@ def render_exception_region(instructions, entries, render):
     requires exact exception-table recompilation in the public pipeline.
     """
     if any(item.opname == "WITH_EXCEPT_START" for item in instructions):
+        from pydecall.backends.context_composition import project_context_leaf
         from pydecall.backends.with_regions import render_with_region
 
+        leaf = project_context_leaf(instructions, entries, render)
+        if leaf is not None:
+            projected, remaining = leaf
+            return (
+                render_exception_region(projected, remaining, render)
+                if remaining
+                else render(projected, 0, len(projected))
+            )
         return render_with_region(instructions, entries, render)
     if any(item.opname == "LOAD_FAST_AND_CLEAR" for item in instructions):
-        from pydecall.backends.comprehension_regions import render_list_comprehension
+        from pydecall.backends.comprehension_regions import (
+            render_container_comprehension,
+        )
 
-        return render_list_comprehension(instructions, entries, render)
+        return render_container_comprehension(instructions, entries, render)
     checks = [
         index
         for index, item in enumerate(instructions)
         if item.opname == "CHECK_EXC_MATCH"
     ]
     offsets = {item.offset: index for index, item in enumerate(instructions)}
+    from pydecall.backends.post_handler_regions import project_post_handler_join
+
+    try:
+        joined = project_post_handler_join(instructions, entries, render)
+    except (ValueError, KeyError, IndexError, DecompilationError):
+        joined = None
+    if joined is not None:
+        return render(joined, 0, len(joined))
     from pydecall.backends.exception_topology import classify_exception_topology
 
     topology = classify_exception_topology(instructions, entries)

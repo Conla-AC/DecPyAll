@@ -53,6 +53,18 @@ def compiler_script(version: tuple[int, int]) -> str:
             f"data={literal}+'\\0\\0\\0\\0'+marshal.dumps(code)\n" + emit
         )
     padding = 4 if version < (3, 3) else 8 if version < (3, 7) else 12
+    if version in {(2, 0), (2, 1)}:
+        # A trusted core build can compile PYC without installed optional stdlib
+        # modules. Bound the temporary formatting list rather than allocating a
+        # string object for every byte of a large marshal payload at once.
+        return (
+            "import imp,marshal,sys\n"
+            "code=compile(sys.stdin.read(),'<recovered>','exec')\n"
+            f"data=imp.get_magic()+chr(0)*{padding}+marshal.dumps(code)\n"
+            "for start in range(0,len(data),4096):\n"
+            "    block=data[start:start+4096]\n"
+            "    sys.stdout.write(''.join(['%02x' % ord(c) for c in block]))\n"
+        )
     if version[0] == 2:
         # Python 2.0 has compile(source, filename, mode), no b64encode and no
         # bytes-literal prefix. The worker itself has no inherited future flags.
@@ -106,9 +118,10 @@ def compile_legacy_source(
         raise DecompilationError("Target legacy compiler unavailable") from exc
     if completed.returncode:
         raise DecompilationError("Target interpreter compilation failed")
+    hex_wire = version < (2, 2)
     wire_limit = (
         (3 if version == (1, 1) else 2) * MAX_INPUT_BYTES
-        if version[0] == 1
+        if hex_wire
         else 4 * ((MAX_INPUT_BYTES + 2) // 3)
     )
     if len(completed.stdout) > wire_limit:
@@ -116,11 +129,11 @@ def compile_legacy_source(
     try:
         payload = (
             bytes.fromhex(completed.stdout.decode("ascii"))
-            if version[0] == 1
+            if hex_wire
             else base64.b64decode(completed.stdout, validate=True)
         )
     except (ValueError, binascii.Error) as exc:
-        encoding = "hex" if version[0] == 1 else "base64"
+        encoding = "hex" if hex_wire else "base64"
         raise DecompilationError(
             f"Target compiler returned invalid {encoding}"
         ) from exc

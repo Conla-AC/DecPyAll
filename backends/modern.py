@@ -31,7 +31,9 @@ def _identity(path: str, mtime: int, ctime: int, size: int):
     return probe_interpreter(Path(path))
 
 
-def decompile_with_worker(path: Path, *, pool=None) -> WorkerResult | None:
+def decompile_with_worker(
+    path: Path, *, pool=None, interpreter=None
+) -> WorkerResult | None:
     """Return None if no explicitly configured interpreter matches the PYC magic.
 
     Matching magic selects an interpreter, not the original input's patch release.
@@ -43,10 +45,15 @@ def decompile_with_worker(path: Path, *, pool=None) -> WorkerResult | None:
         raise DecompilationError("PYC exceeds 32 MiB limit")
     header = inspect_header(data)
     configured = [
-        (version, os.environ[f"PYDECALL_PYTHON_{version[0]}_{version[1]}"])
+        (
+            version,
+            interpreter or os.environ[f"PYDECALL_PYTHON_{version[0]}_{version[1]}"],
+        )
         for version in header.versions
         if (3, 8) <= version <= (3, 15)
-        and os.environ.get(f"PYDECALL_PYTHON_{version[0]}_{version[1]}")
+        and (
+            interpreter or os.environ.get(f"PYDECALL_PYTHON_{version[0]}_{version[1]}")
+        )
     ]
     for version, executable in configured:
         try:
