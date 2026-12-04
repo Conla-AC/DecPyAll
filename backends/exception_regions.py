@@ -14,6 +14,17 @@ def render_exception_region(instructions, entries, render):
     Nested regions and finally remain unsupported. All synthesized source still
     requires exact exception-table recompilation in the public pipeline.
     """
+    if any(item.opname == "LOAD_FAST_AND_CLEAR" for item in instructions):
+        from pydecall.backends.comprehension_regions import project_comprehension_leaf
+
+        leaf = project_comprehension_leaf(instructions, entries, render)
+        if leaf is not None:
+            projected, remaining = leaf
+            return (
+                render_exception_region(projected, remaining, render)
+                if remaining
+                else render(projected, 0, len(projected))
+            )
     if any(item.opname == "WITH_EXCEPT_START" for item in instructions):
         from pydecall.backends.context_composition import project_context_leaf
         from pydecall.backends.with_regions import render_with_region
@@ -221,7 +232,8 @@ def render_exception_region(instructions, entries, render):
             if (
                 normal_tail
                 and handled_tail
-                and normal_tail[-1].opname in {"RETURN_VALUE", "RETURN_CONST"}
+                and normal_tail[-1].opname
+                in {"RETURN_VALUE", "RETURN_CONST", "RAISE_VARARGS"}
                 and handled_tail[-1].opname in {"RETURN_VALUE", "RETURN_CONST"}
                 and all(item.jump_target is None for item in normal_tail + handled_tail)
                 and not any(

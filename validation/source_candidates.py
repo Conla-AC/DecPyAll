@@ -257,3 +257,51 @@ def exception_return_candidates(source, scopes, *, limit=8):
                     handler.body.append(copy.deepcopy(terminal))
             suite[next_index] = node.orelse.pop()
         yield ast.unparse(ast.fix_missing_locations(changed)) + "\n"
+
+
+def terminal_handler_else_candidates(source, scopes, *, limit=8):
+    """Restore normal suites after handlers that cannot fall through.
+
+    The compiler allocates names in a try's else suite before handler names.
+    Source after a terminal handler can have the same executable edges while
+    differing in these bindings. Candidates must pass the complete fingerprint.
+    """
+    if not hasattr(ast, "unparse") or len(source) > 1024 * 1024:
+        return
+    tree = ast.parse(source)
+    parents = _parents(tree)
+    selected = []
+    for node in ast.walk(tree):
+        if (
+            not isinstance(node, ast.Try)
+            or node.finalbody
+            or node.orelse
+            or not node.handlers
+            or not all(_terminal(handler.body) for handler in node.handlers)
+            or node not in parents
+            or _scope(node, parents) not in scopes
+        ):
+            continue
+        owner, field = parents[node]
+        suite = getattr(owner, field)
+        if isinstance(suite, list) and suite[-1] is not node:
+            selected.append((node.lineno, node.col_offset))
+    groups = [[position] for position in selected[: max(0, limit - 1)]]
+    if selected and selected not in groups:
+        groups.append(selected)
+    for group in groups:
+        changed = copy.deepcopy(tree)
+        for position in reversed(group):
+            parent_map = _parents(changed)
+            node = next(
+                item
+                for item in ast.walk(changed)
+                if isinstance(item, ast.Try)
+                and (item.lineno, item.col_offset) == position
+            )
+            owner, field = parent_map[node]
+            suite = getattr(owner, field)
+            next_index = suite.index(node) + 1
+            node.orelse = suite[next_index:]
+            del suite[next_index:]
+        yield ast.unparse(ast.fix_missing_locations(changed)) + "\n"

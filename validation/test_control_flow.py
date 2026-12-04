@@ -1,0 +1,51 @@
+"""Compile-only regressions: fixture programs and recovered source never run."""
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from pydecall.backends.native import translate
+from pydecall.core.errors import DecompilationError
+from pydecall.validation.recompile import verified_source, verify
+from pydecall.validation.stdlib_corpus import cataloged_sources
+
+
+class ControlFlowTests(unittest.TestCase):
+    def test_control_flow_roundtrips(self):
+        path = Path(__file__).resolve().parents[1] / "data/control-flow-fixtures.json"
+        catalog = json.loads(path.read_text(encoding="utf-8"))
+        self.assertLessEqual(tuple(catalog["minimum_version"]), sys.version_info[:2])
+        self.assertGreaterEqual(tuple(catalog["maximum_version"]), sys.version_info[:2])
+        for name, source in catalog["sources"].items():
+            with self.subTest(name=name):
+                original = compile(source, "fixture.py", "exec", dont_inherit=True)
+                candidate = translate(original)
+                self.assertIsNotNone(verified_source(original, candidate))
+
+    def test_changed_control_flow_is_rejected(self):
+        source = "def f(a,b):\n    if not a or b:\n        return work()\n    return other()\n"
+        original = compile(source, "fixture.py", "exec", dont_inherit=True)
+        self.assertFalse(verify(original, source.replace("not a or b", "not a and b")))
+
+    def test_raw_exception_table_is_checked(self):
+        source = "try:\n    work()\nexcept LookupError:\n    recover()\n"
+        original = compile(source, "fixture.py", "exec", dont_inherit=True)
+        self.assertTrue(original.co_exceptiontable)
+        self.assertFalse(verify(original.replace(co_exceptiontable=b""), source))
+
+    def test_missing_corpus_is_not_a_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(FileNotFoundError):
+                cataloged_sources(directory)
+
+    def test_changed_corpus_is_rejected_before_compilation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "__future__.py").write_text("changed = True\n")
+            with self.assertRaisesRegex(DecompilationError, "source hash differs"):
+                cataloged_sources(directory)
+
+
+if __name__ == "__main__":
+    unittest.main()

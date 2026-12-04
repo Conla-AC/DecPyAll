@@ -35,6 +35,12 @@ def project_loop_handler(items, entries, render):
         if len(loops) != 1:
             raise ValueError("Protected region has no unique enclosing iterator")
         head = items[loops[0]].offset
+        while stop < first and items[stop].opname in {
+            "NOP",
+            "NOT_TAKEN",
+            "EXTENDED_ARG",
+        }:
+            stop += 1
         breaking = items[stop].opname in {"POP_TOP", "POP_ITER"}
         if not breaking and (
             items[stop].opname != "JUMP_BACKWARD" or items[stop].jump_target != head
