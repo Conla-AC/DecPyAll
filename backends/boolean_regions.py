@@ -4,6 +4,23 @@ from dataclasses import replace
 
 from pydecall.core.errors import DecompilationError
 
+_CONDITIONALS = {
+    "POP_JUMP_IF_FALSE",
+    "POP_JUMP_IF_TRUE",
+    "POP_JUMP_IF_NONE",
+    "POP_JUMP_IF_NOT_NONE",
+}
+
+
+def _predicate(expression, op, *, taken):
+    """Describe an edge without evaluating its expression a second time."""
+    if op == "POP_JUMP_IF_FALSE":
+        return f"not ({expression})" if taken else str(expression)
+    if op == "POP_JUMP_IF_TRUE":
+        return str(expression) if taken else f"not ({expression})"
+    is_none = (op == "POP_JUMP_IF_NONE") == taken
+    return f"({expression}) is {'None' if is_none else 'not None'}"
+
 
 def reduce_boolean_condition(
     instructions, offsets, index, end, instruction, condition, render, *, module
@@ -52,30 +69,14 @@ def reduce_boolean_condition(
             if following < end and instructions[following].opname == "NOT_TAKEN":
                 following += 1
             conjunction = (
-                op == "POP_JUMP_IF_FALSE"
-                and item.opname
-                in {"POP_JUMP_IF_FALSE", "POP_JUMP_IF_NONE", "POP_JUMP_IF_NOT_NONE"}
+                op in _CONDITIONALS
+                and item.opname in _CONDITIONALS
                 and item.jump_target == instruction.jump_target
             )
             disjunction = (
-                op in {"POP_JUMP_IF_TRUE", "POP_JUMP_IF_NONE", "POP_JUMP_IF_NOT_NONE"}
-                and item.opname
-                in {"POP_JUMP_IF_FALSE", "POP_JUMP_IF_NONE", "POP_JUMP_IF_NOT_NONE"}
+                op in _CONDITIONALS
+                and item.opname in _CONDITIONALS
                 and target == following
-            )
-            true_chain = (
-                op == "POP_JUMP_IF_TRUE"
-                and item.opname == "POP_JUMP_IF_TRUE"
-                and item.jump_target == instruction.jump_target
-            )
-            negated_or = (
-                op == "POP_JUMP_IF_FALSE"
-                and item.opname == "POP_JUMP_IF_FALSE"
-                and target == following
-                and following < end
-                and instructions[following].opname
-                in {"JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT"}
-                and offsets.get(item.jump_target) == following + 1
             )
             if op == "POP_JUMP_IF_FALSE" and item.opname in {
                 "POP_JUMP_IF_NONE",
@@ -206,7 +207,7 @@ def reduce_boolean_condition(
                     target = offsets.get(last.jump_target)
                     scan = index
                     continue
-            if conjunction or disjunction or true_chain or negated_or:
+            if conjunction or disjunction:
                 try:
                     right = render(
                         instructions,
@@ -219,33 +220,9 @@ def reduce_boolean_condition(
                 except (DecompilationError, IndexError):
                     break
                 operator = "and" if conjunction else "or"
-                if conjunction:
-                    if op == "POP_JUMP_IF_NONE":
-                        condition = f"({condition}) is not None"
-                    elif op == "POP_JUMP_IF_NOT_NONE":
-                        condition = f"({condition}) is None"
-                    if item.opname == "POP_JUMP_IF_NONE":
-                        right = f"({right}) is not None"
-                    elif item.opname == "POP_JUMP_IF_NOT_NONE":
-                        right = f"({right}) is None"
-                    item = replace(item, opname="POP_JUMP_IF_FALSE")
-                if disjunction and op == "POP_JUMP_IF_NONE":
-                    condition = f"({condition}) is None"
-                elif disjunction and op == "POP_JUMP_IF_NOT_NONE":
-                    condition = f"({condition}) is not None"
-                if negated_or:
-                    condition = f"not ({condition})"
-                if disjunction and item.opname in {
-                    "POP_JUMP_IF_NONE",
-                    "POP_JUMP_IF_NOT_NONE",
-                }:
-                    polarity = (
-                        "is not None"
-                        if item.opname == "POP_JUMP_IF_NONE"
-                        else "is None"
-                    )
-                    right = f"({right}) {polarity}"
-                    item = replace(item, opname="POP_JUMP_IF_FALSE")
+                condition = _predicate(condition, op, taken=disjunction)
+                right = _predicate(right, item.opname, taken=False)
+                item = replace(item, opname="POP_JUMP_IF_FALSE")
                 condition = f"({condition} {operator} {right})"
                 op = item.opname
                 instruction = item

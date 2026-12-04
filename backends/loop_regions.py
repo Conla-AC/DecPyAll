@@ -213,6 +213,33 @@ def iterator_return_cleanup(items, begin, end):
     return cursor if active == count else None
 
 
+def iterator_constant_return_cleanup(items, begin, end):
+    """Prove iterator disposal before a constant return with no value on top."""
+    cursor = begin
+    while cursor < end and items[cursor].opname in {"POP_TOP", "POP_ITER"}:
+        cursor += 1
+    if cursor == begin or cursor >= end:
+        return None
+    if items[cursor].opname == "RETURN_CONST":
+        terminal = cursor
+    elif (
+        cursor + 1 < end
+        and items[cursor].opname in {"LOAD_CONST", "LOAD_COMMON_CONSTANT"}
+        and items[cursor + 1].opname == "RETURN_VALUE"
+    ):
+        terminal = cursor + 1
+    else:
+        return None
+    owners = [
+        item
+        for item in items[:begin]
+        if item.opname == "FOR_ITER"
+        and item.offset < items[begin].offset < item.jump_target
+    ]
+    width = 2 if sys.version_info[:2] >= (3, 15) else 1
+    return cursor if len(owners) * width == cursor - begin and terminal < end else None
+
+
 def normal_for_exit(instructions, stop: int, end: int) -> int:
     """3.13 separates iterator disposal (POP_TOP) from END_FOR."""
     if instructions[stop].opname != "END_FOR":
@@ -358,7 +385,7 @@ def while_break_regions(
         item = instructions[index]
         if conditional and item.opname.startswith("POP_JUMP"):
             join = offsets.get(item.jump_target)
-            if join is not None and exit_index <= join < end:
+            if join is not None and exit_index <= join <= end:
                 breaks[index] = index + 1
                 joins.add(join)
         if (
@@ -375,7 +402,7 @@ def while_break_regions(
             joins.add(exit_index)
         if item.opname == "JUMP_FORWARD":
             join = offsets.get(item.jump_target)
-            if join is not None and exit_index <= join < end:
+            if join is not None and exit_index <= join <= end:
                 breaks[index] = index + 1
                 joins.add(join)
         elif item.opname == "NOP":

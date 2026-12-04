@@ -71,6 +71,7 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
         hoisted_return_candidates,
         implicit_return_candidate,
         terminal_continue_candidate,
+        terminal_handler_else_candidates,
     )
 
     continued = terminal_continue_candidate(source)
@@ -100,6 +101,7 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
         + ([implicit] if implicit is not None else [])
     ):
         candidates.extend(exception_return_candidates(base, scopes))
+        candidates.extend(terminal_handler_else_candidates(base, scopes))
     for candidate in candidates:
         if sys.version_info[:2] >= (3, 13):
             from pydecall.backends.class_regions import align_class_lines

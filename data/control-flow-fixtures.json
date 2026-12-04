@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "scope": "Bounded control-flow regressions on CPython 3.12 through 3.15; not whole-language coverage.",
+  "minimum_version": [
+    3,
+    12
+  ],
+  "maximum_version": [
+    3,
+    15
+  ],
+  "sources": {
+    "negated_disjunction": "def f(a,b):\n    if not a or b:\n        return work()\n    return other()\n",
+    "mixed_conjunction": "def f(a,b,c):\n    if a is None and not b and c:\n        work()\n",
+    "compound_assertion": "def f(reader):\n    assert reader is None or isinstance(reader, StreamReader)\n    return reader\n",
+    "sequential_comprehensions": "def f(xs,ys):\n    a = [x for x in xs]\n    b = {y for y in ys}\n    return a,b\n",
+    "guarded_handler": "def f(a):\n    if a:\n        try:\n            work()\n        except LookupError:\n            pass\n",
+    "iterator_constant_return": "def f(xs, other):\n    for x in xs:\n        if x not in other:\n            return False\n    return True\n",
+    "comprehension_in_context": "def f(xs,cm):\n    with cm:\n        a=[x for x in xs]\n    return a\n",
+    "comprehension_in_handler_region": "def f(xs):\n    try:\n        a=[x for x in xs]\n    except LookupError:\n        return None\n    return a\n"
+  }
+}

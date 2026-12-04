@@ -31,9 +31,26 @@ def project_terminal_handler(items, entries, render):
         and items[first - 1].opname == "JUMP_BACKWARD"
         and items[first - 1].jump_target < items[start].offset
     )
+    conditional_terminal = (
+        stop < first
+        and (
+            items[stop].opname == "RETURN_CONST"
+            and items[stop].argval is None
+            or stop + 1 < first
+            and items[stop].opname in {"LOAD_CONST", "LOAD_COMMON_CONSTANT"}
+            and items[stop].argval is None
+            and items[stop + 1].opname == "RETURN_VALUE"
+        )
+        and any(
+            item.opname.startswith("POP_JUMP")
+            and item.jump_target is not None
+            and item.jump_target >= items[stop].offset
+            for item in items[:start]
+        )
+    )
     if not all(
         h.raising
-        or loop_terminal
+        or (loop_terminal or conditional_terminal)
         and masked[h.end - 1].opname in {"RETURN_VALUE", "RETURN_CONST"}
         for h in handlers
     ):

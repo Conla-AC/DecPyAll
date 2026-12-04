@@ -1547,6 +1547,20 @@ def _render(
                 lines.append(f"if {condition}:\n    break")
                 continue
             target = offsets.get(instruction.jump_target)
+            if not stack:
+                from pydecall.backends.boolean_regions import reduce_boolean_condition
+
+                condition, instruction, index, target = reduce_boolean_condition(
+                    instructions,
+                    offsets,
+                    index,
+                    end,
+                    instruction,
+                    condition,
+                    _render,
+                    module=module,
+                )
+                op = instruction.opname
             if (
                 not stack
                 and op
@@ -1585,25 +1599,6 @@ def _render(
                     lines.append(f"assert {condition}{message}")
                     index = target
                     continue
-            if not stack and op in {
-                "POP_JUMP_IF_FALSE",
-                "POP_JUMP_IF_TRUE",
-                "POP_JUMP_IF_NONE",
-                "POP_JUMP_IF_NOT_NONE",
-            }:
-                from pydecall.backends.boolean_regions import reduce_boolean_condition
-
-                condition, instruction, index, target = reduce_boolean_condition(
-                    instructions,
-                    offsets,
-                    index,
-                    end,
-                    instruction,
-                    condition,
-                    _render,
-                    module=module,
-                )
-                op = instruction.opname
             if stack and target is not None and index < target < end:
                 from pydecall.backends.exception_common import signature
 
@@ -2300,6 +2295,17 @@ def _render(
             if op == "STORE_FAST_LOAD_FAST":
                 stack.append(next_load)
         elif op == "POP_TOP":
+            if not stack and loop_head is not None:
+                from pydecall.backends.loop_regions import (
+                    iterator_constant_return_cleanup,
+                )
+
+                returned = iterator_constant_return_cleanup(
+                    instructions, index - 1, end
+                )
+                if returned is not None:
+                    index = returned
+                    continue
             lines.append(stack.pop())
         elif op in {"DELETE_NAME", "DELETE_GLOBAL", "DELETE_FAST", "DELETE_DEREF"}:
             lines.append(f"del {value}")

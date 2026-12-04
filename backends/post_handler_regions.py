@@ -32,7 +32,9 @@ def project_post_handler_join(items, entries, render):
     padding = {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
     normal = [item for item in items[stop:first] if item.opname not in padding]
     if len(normal) != 1 or normal[0].opname != "JUMP_FORWARD":
-        return None
+        return _project_inline_join(
+            items, entries, render, offsets, start, stop, first, cleanup, secondary
+        )
     join = offsets[normal[0].jump_target]
     if join < cleanup + 3 or any(
         item.opname not in padding for item in items[cleanup + 3 : join]
@@ -80,6 +82,63 @@ def project_post_handler_join(items, entries, render):
         )
     projected = list(items)
     for index in range(start, join):
+        projected[index] = replace(
+            projected[index], opname="NOP", arg=None, argval=None, jump_target=None
+        )
+    projected[start] = replace(
+        projected[start], opname="SOURCE_BLOCK", argval=tuple(source)
+    )
+    return tuple(projected)
+
+
+def _project_inline_join(
+    items, entries, render, offsets, start, stop, first, cleanup, secondary
+):
+    """Recover an out-of-line handler returning to the normal instruction stream.
+
+    A backwards encoded jump can still be a forward source continuation. Keep
+    enclosing conditions and loops intact instead of rendering a truncated prefix.
+    """
+    handlers, masked, expected = _parse_handlers(items, offsets, first, cleanup, render)
+    actual = _merged(
+        [(e.start, e.end, e.target, e.depth, e.lasti) for e in secondary], items
+    )
+    if actual != expected:
+        return None
+    padding = {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+    joins = set()
+    bodies = []
+    for handler in handlers:
+        tail = [
+            item
+            for item in items[handler.continuation : handler.end]
+            if item.opname not in padding
+        ]
+        if (
+            handler.raising
+            or handler.swapped
+            or len(tail) != 1
+            or tail[0].opname not in {"JUMP_FORWARD", "JUMP_BACKWARD"}
+        ):
+            return None
+        join = offsets.get(tail[0].jump_target)
+        if join is None or not stop <= join < first:
+            return None
+        joins.add(join)
+        bodies.append(
+            handler.heading
+            + "\n"
+            + block(render(masked, handler.render_start, handler.pop))
+        )
+    if len(joins) != 1:
+        return None
+    join = joins.pop()
+    source = ["try:\n" + block(render(items, start, stop)), *bodies]
+    otherwise = render(items, stop, join)
+    if otherwise:
+        source.append("else:\n" + block(otherwise))
+    projected = list(items)
+    for index in [*range(start, join), *range(first, cleanup + 3)]:
         projected[index] = replace(
             projected[index], opname="NOP", arg=None, argval=None, jump_target=None
         )

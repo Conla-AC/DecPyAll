@@ -8,7 +8,7 @@ from pydecall.backends.loop_regions import normal_for_exit
 from pydecall.core.errors import DecompilationError
 
 
-def render_container_comprehension(items, entries, render):
+def render_container_comprehension(items, entries, render, *, project=False):
     offsets = {item.offset: i for i, item in enumerate(items)}
     try:
         if (
@@ -113,8 +113,77 @@ def render_container_comprehension(items, entries, render):
             )
         for i in range(cleanup, finish + 1):
             projected[i] = replace(projected[i], opname="NOP", jump_target=None)
-        return render(tuple(projected), 0, len(projected))
+        projected = tuple(projected)
+        return projected if project else render(projected, 0, len(projected))
     except (ValueError, KeyError, IndexError) as exc:
         raise DecompilationError(
             f"List comprehension region not implemented: {exc}"
         ) from exc
+
+
+def project_comprehension_leaf(items, entries, render):
+    """Remove one saved-local owner without consuming other comprehensions.
+
+    Functions can contain several comprehensions and user exception handlers.
+    Each cleanup target owns its own protection intervals; none of the other
+    owners can be passed to the single-comprehension recognizer.
+    """
+    offsets = {item.offset: index for index, item in enumerate(items)}
+    owners = {}
+    for edge in entries:
+        if not edge.lasti:
+            owners.setdefault(edge.target, []).append(edge)
+    for group in sorted(owners.values(), key=lambda group: -group[0].depth):
+        first = offsets.get(min(e.start for e in group))
+        target = offsets.get(group[0].target)
+        if (
+            first is None
+            or target is None
+            or items[first].opname not in {"BUILD_LIST", "BUILD_SET", "BUILD_MAP"}
+            or items[target].opname != "SWAP"
+        ):
+            continue
+        try:
+            projected = render_container_comprehension(
+                items, group, render, project=True
+            )
+        except DecompilationError:
+            continue
+        remaining = []
+        padding = {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+        for edge in entries:
+            if edge in group:
+                continue
+            if projected[offsets[edge.target]].opname in padding:
+                break
+            if any(
+                item.opname not in padding
+                for item in projected
+                if edge.start <= item.offset < edge.end
+            ):
+                remaining.append(edge)
+        else:
+            groups = {}
+            for edge in remaining:
+                groups.setdefault((edge.target, edge.depth, edge.lasti), []).append(
+                    edge
+                )
+            merged = []
+            for group in groups.values():
+                combined = []
+                for edge in sorted(group, key=lambda edge: edge.start):
+                    if (
+                        combined
+                        and combined[-1].end <= edge.start
+                        and all(
+                            item.opname in padding
+                            for item in projected
+                            if combined[-1].end <= item.offset < edge.start
+                        )
+                    ):
+                        combined[-1] = combined[-1]._replace(end=edge.end)
+                    else:
+                        combined.append(edge)
+                merged.extend(combined)
+            return projected, tuple(sorted(merged, key=lambda edge: edge.start))
+    return None

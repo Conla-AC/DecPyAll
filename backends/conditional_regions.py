@@ -9,6 +9,8 @@ def mixed_branch_join(items, offsets, begin, otherwise, end, breaks):
         "RAISE_VARARGS",
         "RERAISE",
         "REGION_EXIT",
+        "JUMP_BACKWARD",
+        "JUMP_BACKWARD_NO_INTERRUPT",
     }:
         return None
     candidates = {

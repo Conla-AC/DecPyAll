@@ -1,0 +1,216 @@
+{
+  "schema": 1,
+  "scope": "Fixed 50-file CPython standard-library corpus from the recorded 3.12.16 runtime; all versions compile the same source bytes. Counts are whole-file strict reconstruction only, never full-language coverage.",
+  "source_release": [
+    3,
+    12,
+    16
+  ],
+  "source_url": "https://www.python.org/ftp/python/3.12.16/Python-3.12.16.tar.xz",
+  "normalizations": {
+    "__phello__/ham/__init__.py": "empty source",
+    "__phello__/ham/eggs.py": "empty source"
+  },
+  "files": [
+    {
+      "name": "__future__.py",
+      "source_sha256": "981d4c398849f9ebcab72300d9c1fe288fd6d7f28957b3b3fa3a493a5836d95c"
+    },
+    {
+      "name": "__hello__.py",
+      "source_sha256": "a8ce70b199497950f0f06def93115a6814daf1f961934457f59046909901487f"
+    },
+    {
+      "name": "__phello__/__init__.py",
+      "source_sha256": "56f7ed595e767c558ded05def14b682893105daf504500c3443b458ca2431bc6"
+    },
+    {
+      "name": "__phello__/ham/__init__.py",
+      "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "__phello__/ham/eggs.py",
+      "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "__phello__/spam.py",
+      "source_sha256": "56f7ed595e767c558ded05def14b682893105daf504500c3443b458ca2431bc6"
+    },
+    {
+      "name": "_aix_support.py",
+      "source_sha256": "0982f187c62fbfc1e8d368c8eb4104b56df71009a6b2823565a699e7b4cd945c"
+    },
+    {
+      "name": "_collections_abc.py",
+      "source_sha256": "d4945c8410c4bab351741b04bca3de066f7c27ed7e38df89e206a96617102ffb"
+    },
+    {
+      "name": "_compat_pickle.py",
+      "source_sha256": "12c8356a3d40bd0a336f13d7c6e2bed50d5c1a876563766a3175a6b328b5855e"
+    },
+    {
+      "name": "_compression.py",
+      "source_sha256": "3ad5d60627477a60939ee44fc1bb3a05dbe8fb52f0f75039b8f5d8f1a278b981"
+    },
+    {
+      "name": "_markupbase.py",
+      "source_sha256": "cb14dd6f2e2439eb70b806cd49d19911363d424c2b6b9f4b73c9c08022d47030"
+    },
+    {
+      "name": "_osx_support.py",
+      "source_sha256": "363d3240acbba18a270bd3161f1ddb478f8492dc14fc451b2dc314db5c5ee09c"
+    },
+    {
+      "name": "_py_abc.py",
+      "source_sha256": "f9c6fe3dd9b51bd7d93f867356e9d362600c924febfd903ee1c6e298860dca92"
+    },
+    {
+      "name": "_pydatetime.py",
+      "source_sha256": "a03268abe53ccab406fa29cdfcf75b89f7f485d9e6523e00c448ff7a9961dd26"
+    },
+    {
+      "name": "_pydecimal.py",
+      "source_sha256": "87a3372df4c4269adcdac5725e04675d306abcfa8d65e8dda59c1846e3d202ac"
+    },
+    {
+      "name": "_pyio.py",
+      "source_sha256": "22a2730be3230802593c75c930387e635809c6d82420e5234ef8d9cd1166ac8d"
+    },
+    {
+      "name": "_pylong.py",
+      "source_sha256": "05da132ba902633430bf12b5007fa1983630de423e29402998e9edc349bdf591"
+    },
+    {
+      "name": "_sitebuiltins.py",
+      "source_sha256": "b9388bc1d6d12ed6be12da420ab1feca40f99c0e33ec315d92b1e01cb69b25bc"
+    },
+    {
+      "name": "_strptime.py",
+      "source_sha256": "dcec0ad5efc41dd29fb125b477530ef22c70da117b59fa49cec39aae04e1f868"
+    },
+    {
+      "name": "_threading_local.py",
+      "source_sha256": "e1bf3dae66d0bfa63c8bb8a1d10c611203c35c636f7f5191fd56105788ef29cb"
+    },
+    {
+      "name": "_weakrefset.py",
+      "source_sha256": "91895a451d06e9f521a1171b31b9b19bc9740f35af00d4fa106338ab7167c9ac"
+    },
+    {
+      "name": "abc.py",
+      "source_sha256": "e558702a95cdce3febd289da021715d2b92bc43995b8a1bc58dfa1c3d8010287"
+    },
+    {
+      "name": "aifc.py",
+      "source_sha256": "e027e8a33567890ad7f84fea3be423cc0f6e49a33a31bbf279c2d0f64b6f8345"
+    },
+    {
+      "name": "antigravity.py",
+      "source_sha256": "8a5ee63e1b79ba2733e7ff4290b6eefea60e7f3a1ccb6bb519535aaf92b44967"
+    },
+    {
+      "name": "argparse.py",
+      "source_sha256": "7cc582dcb3b76e2c957f78a3f74e9809d6c311d6aab7bcaa2c9954d0cbff5f30"
+    },
+    {
+      "name": "ast.py",
+      "source_sha256": "b515c23dbbc459329d3b802a3aac742cc456d7472e66f7ed6e9dc97e40596d7d"
+    },
+    {
+      "name": "asyncio/__init__.py",
+      "source_sha256": "61102f2b5f8fb832f0558cb66391f227970b3dd34ea2a621455587b4295e89a1"
+    },
+    {
+      "name": "asyncio/__main__.py",
+      "source_sha256": "c1e67c3b5f5d964029b407e71397d9d93d8b545abde482ffb0eab02dd16ad820"
+    },
+    {
+      "name": "asyncio/base_events.py",
+      "source_sha256": "53b71bbbd79e7fb2251460119afc379ebd71bbc599d9018313cc62ef218ae795"
+    },
+    {
+      "name": "asyncio/base_futures.py",
+      "source_sha256": "2f3798c4b82f5ac77647908b157c924f734f36871d98970e72849ea9a9a07856"
+    },
+    {
+      "name": "asyncio/base_subprocess.py",
+      "source_sha256": "d69ba8f97bf8c89564cadce49427574ddb98103a5db6f04b98798240332e7adf"
+    },
+    {
+      "name": "asyncio/base_tasks.py",
+      "source_sha256": "56efac65b63db927af336fa55eb5bda93c97a2defa4734ea8d695ed20fd6712a"
+    },
+    {
+      "name": "asyncio/constants.py",
+      "source_sha256": "873fc2f9e66313c3c19c337269e704f204b59f9e91d6ecbec59f68335484d338"
+    },
+    {
+      "name": "asyncio/coroutines.py",
+      "source_sha256": "2feec17557c230a80cc2a6391bbb1c44b9f3341820b05667e36a4eb12b749436"
+    },
+    {
+      "name": "asyncio/events.py",
+      "source_sha256": "6a18b7eee5926622c146e61a7eb39726b4656e07ca41d36b06936ffb2354f0ed"
+    },
+    {
+      "name": "asyncio/exceptions.py",
+      "source_sha256": "a5971f88be14cd1417d59adf539ae48c5d818f95362a4e0eb00017e3690ab37b"
+    },
+    {
+      "name": "asyncio/format_helpers.py",
+      "source_sha256": "6377b672b3f4ba8b6f0f7a5f0ea00cde24c8cddc0ca764e3329f302763477f59"
+    },
+    {
+      "name": "asyncio/futures.py",
+      "source_sha256": "f6daaf2a051fc61ea146811d7d4b4db1cac31d7f4777aa4d10617812d78bd943"
+    },
+    {
+      "name": "asyncio/locks.py",
+      "source_sha256": "5234295a0456e9a6ba2e80446848b602cd9195bca4fca2c711c6e3f41989cd86"
+    },
+    {
+      "name": "asyncio/log.py",
+      "source_sha256": "80e4cc3ded4b138baba486519e7444801a23d6ac35f229d336a407a96af7e8d2"
+    },
+    {
+      "name": "asyncio/mixins.py",
+      "source_sha256": "8f4a3e16eca845ebfba422550cbcee7340ec8166d2bff6b750a8ed0de6b9ae3c"
+    },
+    {
+      "name": "asyncio/proactor_events.py",
+      "source_sha256": "62d15e99315cae52e8548f487391ae6c46827bf8e5b4bcf3382c777a494a759b"
+    },
+    {
+      "name": "asyncio/protocols.py",
+      "source_sha256": "1d1b49988c338b4ef06e30f9e92d9db2e00080c341f0a3f573bb8312deb8aff6"
+    },
+    {
+      "name": "asyncio/queues.py",
+      "source_sha256": "8f020744ebd1f557dcb051a1530b504447660df906c2127a94bbcc8450ea7ef9"
+    },
+    {
+      "name": "asyncio/runners.py",
+      "source_sha256": "739e0ecbb335cfec821a39f9e225583b5911bb6e3894ef93782005f852c54263"
+    },
+    {
+      "name": "asyncio/selector_events.py",
+      "source_sha256": "b77c4b8a85f1e1e2882a2bf3bd85a4b1c1fcfd7cb37ed0d8d8eb5f9a2ea44231"
+    },
+    {
+      "name": "asyncio/sslproto.py",
+      "source_sha256": "6c7fa1b81dc41850281cbf284c99ca18e824939fa5778860327040f3a80f6218"
+    },
+    {
+      "name": "asyncio/staggered.py",
+      "source_sha256": "3998d04fcff2c8052af03f3f34dbd3bd510b2dadddd5f2629a2c1cccbecd136d"
+    },
+    {
+      "name": "asyncio/streams.py",
+      "source_sha256": "6ec5c70fd95b0d51cc1e81cd21e8abe8c1b69650148d6bb75ab4aa4797319bd4"
+    },
+    {
+      "name": "asyncio/subprocess.py",
+      "source_sha256": "7b70605716334f63cc482123b2aaa3b7c5bb7138eeab63a037bd8068d43307c1"
+    }
+  ]
+}
