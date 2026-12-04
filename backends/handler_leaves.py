@@ -26,7 +26,17 @@ def project_terminal_handler(items, entries, render):
     ]:
         return None
     handlers, masked, expected = _parse_handlers(items, offsets, first, cleanup, render)
-    if not all(h.raising for h in handlers):
+    loop_terminal = (
+        stop < first
+        and items[first - 1].opname == "JUMP_BACKWARD"
+        and items[first - 1].jump_target < items[start].offset
+    )
+    if not all(
+        h.raising
+        or loop_terminal
+        and masked[h.end - 1].opname in {"RETURN_VALUE", "RETURN_CONST"}
+        for h in handlers
+    ):
         return None
     actual = _merged(
         [(e.start, e.end, e.target, e.depth, e.lasti) for e in secondary], items

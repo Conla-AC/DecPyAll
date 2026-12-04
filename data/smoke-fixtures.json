@@ -35,6 +35,18 @@
     "loop_return": "def f(xs):\n    for x in xs:\n        if predicate(x):\n            return x\n    return None\n",
     "loop_return_call": "def f(xs):\n    for x in xs:\n        if predicate(x):\n            return result(x)\n    return fallback()\n",
     "chained_assertion": "def f(x):\n    assert 1 <= x <= 12, x\n    return x\n",
-    "chained_assertion_effect": "def f(x):\n    assert first() < x < last(), message(x)\n    return x\n"
+    "chained_assertion_effect": "def f(x):\n    assert first() < x < last(), message(x)\n    return x\n",
+    "await_value": "async def f(x):\n    return await x\n",
+    "await_sequential": "async def f(x,y):\n    a=await x\n    b=await y\n    return (a,b)\n",
+    "await_call_prefix": "async def f(x):\n    return sink(await x)\n",
+    "generator_context": "def f(cm,xs):\n    with cm:\n        for x in xs:\n            yield x\n",
+    "generator_handler": "def f(x):\n    try:\n        yield x\n    except ValueError:\n        yield None\n",
+    "nested_generator": "def f(xs):\n    return (item for group in xs for item in group)\n",
+    "context_assignment": "def f(cm,x):\n    with cm as value:\n        x=value+x\n    return x\n",
+    "context_return": "def f(cm,x):\n    with cm as value:\n        return produce(value,x)\n",
+    "async_context_await": "async def f(cm,x):\n    async with cm:\n        y=await x\n    return y\n",
+    "async_context_alias": "async def f(cm,x):\n    async with cm as target:\n        target.value=x\n",
+    "async_context_return": "async def f(cm,x):\n    async with cm as target:\n        return await x\n",
+    "async_context_yield": "async def f(cm,x):\n    async with cm:\n        yield await x\n"
   }
 }

@@ -28,6 +28,14 @@ def render_exception_region(instructions, entries, render):
         if item.opname == "CHECK_EXC_MATCH"
     ]
     offsets = {item.offset: index for index, item in enumerate(instructions)}
+    from pydecall.backends.post_handler_regions import project_post_handler_join
+
+    try:
+        joined = project_post_handler_join(instructions, entries, render)
+    except (ValueError, KeyError, IndexError, DecompilationError):
+        joined = None
+    if joined is not None:
+        return render(joined, 0, len(joined))
     from pydecall.backends.exception_topology import classify_exception_topology
 
     topology = classify_exception_topology(instructions, entries)

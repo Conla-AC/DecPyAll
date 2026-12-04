@@ -1,4 +1,4 @@
-"""Recover one fallthrough synchronous context-manager region with exact cleanup."""
+"""Recover one context-manager region with exact synchronous or await cleanup."""
 
 import sys
 from dataclasses import replace
@@ -10,6 +10,10 @@ from pydecall.core.errors import DecompilationError
 
 
 def render_with_region(items, entries, render):
+    if sys.version_info[:2] == (3, 11):
+        from pydecall.backends.historical_with import render_historical_with
+
+        return render_historical_with(items, entries, render)
     offsets = {item.offset: i for i, item in enumerate(items)}
     try:
         frames = [
@@ -27,6 +31,11 @@ def render_with_region(items, entries, render):
             for left, right in zip(ordered, ordered[1:], strict=False):
                 if left.end > right.start or any(
                     item.opname != "NOT_TAKEN"
+                    and not (
+                        item.opname == "JUMP_BACKWARD"
+                        and ordered[0].start <= item.jump_target < ordered[-1].end
+                        and item.stack_fallthrough == item.stack_taken == 0
+                    )
                     for item in items
                     if left.end <= item.offset < right.start
                 ):
@@ -45,18 +54,29 @@ def render_with_region(items, entries, render):
         cleanup = offsets[secondary.target]
         if secondary.start != primary.target:
             raise ValueError("Context cleanup does not cover handler")
+        padding = {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+        entry_stop = start
+        cursor = start - 1
+        while cursor >= 0 and items[cursor].opname in padding:
+            cursor -= 1
+        asynchronous = items[cursor].opname == "SOURCE_AWAIT"
+        if asynchronous:
+            if items[cursor].argval != 1:
+                raise ValueError("Context entry await kind differs")
+            entry_stop = cursor
         if depth == 1:
-            anchor = start - 1
-            if items[anchor].opname != "BEFORE_WITH":
+            anchor = entry_stop - 1
+            expected_entry = "BEFORE_ASYNC_WITH" if asynchronous else "BEFORE_WITH"
+            if items[anchor].opname != expected_entry:
                 raise ValueError("Context entry differs")
         else:
-            anchor = start - 6
-            if [(i.opname, i.arg) for i in items[anchor:start]] != [
+            anchor = entry_stop - 6
+            if [(i.opname, i.arg) for i in items[anchor:entry_stop]] != [
                 ("COPY", 1),
-                ("LOAD_SPECIAL", 1),
+                ("LOAD_SPECIAL", 3 if asynchronous else 1),
                 ("SWAP", 2),
                 ("SWAP", 3),
-                ("LOAD_SPECIAL", 0),
+                ("LOAD_SPECIAL", 2 if asynchronous else 0),
                 ("CALL", 0),
             ]:
                 raise ValueError("Special-method context entry differs")
@@ -65,27 +85,44 @@ def render_with_region(items, entries, render):
         else:
             view, body, alias = loop_binding(items, start, stop)
         exit_start = stop
-        returning = items[stop].opname == "SWAP"
+        while exit_start < handler and items[exit_start].opname in {
+            "NOP",
+            "NOT_TAKEN",
+            "EXTENDED_ARG",
+        }:
+            exit_start += 1
+        returning = items[exit_start].opname == "SWAP"
         if returning:
             swaps = [("SWAP", 3), ("SWAP", 2)] if depth == 2 else [("SWAP", 2)]
-            if [(i.opname, i.arg) for i in items[stop : stop + len(swaps)]] != swaps:
+            if [
+                (i.opname, i.arg) for i in items[exit_start : exit_start + len(swaps)]
+            ] != swaps:
                 raise ValueError("Held-return exit stack permutation differs")
             exit_start += len(swaps)
-        normal = items[exit_start : exit_start + 5]
+        normal = items[exit_start : exit_start + 4]
         if (
-            len(normal) != 5
+            len(normal) != 4
             or any(
                 i.opname not in {"LOAD_CONST", "LOAD_COMMON_CONSTANT"}
                 or i.argval is not None
                 for i in normal[:3]
             )
             or (normal[3].opname, normal[3].arg) != ("CALL", depth + 1)
-            or normal[4].opname != "POP_TOP"
         ):
             raise ValueError("Context normal exit invocation differs")
-        outside = exit_start + 5
+        outside = exit_start + 4
+        if asynchronous:
+            if items[outside].opname != "SOURCE_AWAIT" or items[outside].argval != 2:
+                raise ValueError("Context normal exit await differs")
+            outside += 1
+            while items[outside].opname in padding:
+                outside += 1
+        if items[outside].opname != "POP_TOP":
+            raise ValueError("Context normal exit result is not discarded")
+        outside += 1
         if returning and (
-            items[outside].opname != "RETURN_VALUE" or outside + 1 != handler
+            items[outside].opname != "RETURN_VALUE"
+            or any(item.opname not in padding for item in items[outside + 1 : handler])
         ):
             raise ValueError("Held return has unmodeled normal continuation")
         if (
@@ -94,6 +131,12 @@ def render_with_region(items, entries, render):
         ):
             raise ValueError("Context exception invocation differs")
         branch = handler + 2
+        if asynchronous:
+            if items[branch].opname != "SOURCE_AWAIT" or items[branch].argval != 2:
+                raise ValueError("Context exceptional exit await differs")
+            branch += 1
+            while items[branch].opname in padding:
+                branch += 1
         if items[branch].opname == "TO_BOOL":
             branch += 1
         if items[branch].opname != "POP_JUMP_IF_TRUE":
@@ -127,14 +170,18 @@ def render_with_region(items, entries, render):
             if offsets[tail[0].jump_target] != outside:
                 raise ValueError("Suppressed exit has another continuation")
         else:
-            keys = [signature(i) for i in tail]
+            keys = [signature(i) for i in tail if i.opname not in padding]
+            normal_positions = [
+                index
+                for index in range(outside, handler)
+                if items[index].opname not in padding
+            ]
             if (
                 not keys
-                or [signature(i) for i in items[handler - len(keys) : handler]] != keys
+                or len(normal_positions) < len(keys)
+                or [signature(items[i]) for i in normal_positions[-len(keys) :]] != keys
             ):
                 raise ValueError("Suppressed continuation differs")
-            if handler - len(keys) < outside:
-                raise ValueError("Suppressed continuation overlaps exit")
         source = (
             tuple(render(view, body, stop, tail_return=True))
             if returning
@@ -144,7 +191,9 @@ def render_with_region(items, entries, render):
         for i in range(anchor, outside):
             projected[i] = replace(projected[i], opname="NOP", jump_target=None)
         projected[anchor] = replace(
-            projected[anchor], opname="SOURCE_WITH", argval=(alias, source)
+            projected[anchor],
+            opname="SOURCE_ASYNC_WITH" if asynchronous else "SOURCE_WITH",
+            argval=(alias, source),
         )
         if returning:
             projected[outside] = replace(

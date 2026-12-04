@@ -67,7 +67,9 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
     if fingerprint(original) == fingerprint(rebuilt):
         return source
     from pydecall.validation.source_candidates import (
+        exception_return_candidates,
         hoisted_return_candidates,
+        implicit_return_candidate,
         terminal_continue_candidate,
     )
 
@@ -87,9 +89,18 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
                     scopes.update(mismatched_scopes(a, b))
         return scopes or {first.co_name}
 
-    for candidate in hoisted_return_candidates(
-        source, mismatched_scopes(original, rebuilt)
+    scopes = mismatched_scopes(original, rebuilt)
+    implicit = implicit_return_candidate(source, scopes)
+    if implicit is not None and verify(original, implicit):
+        return implicit
+    candidates = list(hoisted_return_candidates(source, scopes))
+    for base in (
+        [source]
+        + ([continued] if continued is not None else [])
+        + ([implicit] if implicit is not None else [])
     ):
+        candidates.extend(exception_return_candidates(base, scopes))
+    for candidate in candidates:
         if sys.version_info[:2] >= (3, 13):
             from pydecall.backends.class_regions import align_class_lines
 

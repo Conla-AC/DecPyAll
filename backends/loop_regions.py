@@ -15,6 +15,8 @@ def infinite_loop_region(items, marker, end):
         return None
     depth = 0
     for item in items[begin:end]:
+        if item.opname == "SOURCE_BLOCK":
+            break  # A previously verified, stack-balanced statement region.
         if item.jump_target is not None:
             # A condition at the loop head belongs to the conditional-loop
             # recognizer. Do not turn a finite while into while True + break.
@@ -57,10 +59,17 @@ def infinite_loop_region(items, marker, end):
             "LOAD_COMMON_CONSTANT",
         }:
             cursor += 1
-        if cursor == end - 1 and items[cursor].opname == "RETURN_VALUE":
+        if (
+            cursor < end
+            and items[cursor].opname == "RETURN_VALUE"
+            and all(
+                item.opname in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+                for item in items[cursor + 1 : end]
+            )
+        ):
             # A conditional return may be laid out after the last latch. An
             # actual break has its own NOP before the post-loop return instead.
-            return begin, end, end, head
+            return begin, cursor + 1, cursor + 1, head
     return begin, finish, latch + 1, head
 
 

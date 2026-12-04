@@ -11,7 +11,14 @@ ASYNC_RETURN = "ASYNC_GENERATOR_BARE_RETURN"
 
 def prepare_async_generator(items, entries):
     """Validate synchronous yields in an async-generator suspension frame."""
-    projected = list(prepare_generator(items, entries, async_generator=True))
+    return project_async_generator_yields(
+        prepare_generator(items, entries, async_generator=True)
+    )
+
+
+def project_async_generator_yields(items):
+    """Distinguish user yields after await/framing protocols were validated."""
+    projected = list(items)
     for index, item in enumerate(items):
         wrapped = item.opname == "ASYNC_GEN_WRAP" or (
             item.opname == "CALL_INTRINSIC_1" and item.arg == 4
@@ -57,7 +64,16 @@ def prepare_generator(
     items, entries, *, eager_genexpr=False, filter_graph=False, async_generator=False
 ):
     if sys.version_info[:2] < (3, 11):
-        if entries or not items or items[-1].opname != "RETURN_VALUE":
+        if (
+            entries
+            or not items
+            or items[-1].opname
+            not in {
+                "RETURN_VALUE",
+                "RERAISE",
+                "END_FINALLY",
+            }
+        ):
             raise DecompilationError("Historical generator framing differs")
         if sys.version_info[:2] == (3, 10):
             if items[0].opname != "GEN_START" or items[0].arg != (

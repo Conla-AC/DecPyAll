@@ -6,6 +6,54 @@ import ast
 import copy
 
 
+def implicit_return_candidate(source, scopes):
+    """Restore a compiler-generated final None return at its own function scope."""
+    if len(source) > 1024 * 1024:
+        return None
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, RecursionError):
+        return None
+    lines = source.splitlines(keepends=True)
+    changed = False
+
+    def visit_tail(block, branch=None):
+        nonlocal changed
+        if not block:
+            return
+        tail = block[-1]
+        if isinstance(tail, ast.If):
+            visit_tail(tail.body, "body")
+            visit_tail(tail.orelse, "orelse")
+            return
+        if not isinstance(tail, ast.Return) or (
+            tail.value is not None
+            and not (isinstance(tail.value, ast.Constant) and tail.value.value is None)
+        ):
+            return
+        row = tail.lineno - 1
+        if lines[row].strip() not in {"return", "return None"}:
+            return
+        if len(block) == 1:
+            if branch == "orelse" and row > 0 and lines[row - 1].strip() == "else:":
+                lines[row - 1] = lines[row] = ""
+            else:
+                lines[row] = " " * tail.col_offset + "pass\n"
+        else:
+            lines[row] = ""
+            visit_tail(block[:-1], branch)
+        changed = True
+
+    for node in ast.walk(tree):
+        if (
+            not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            or node.name not in scopes
+        ):
+            continue
+        visit_tail(node.body)
+    return "".join(lines) if changed else None
+
+
 def terminal_continue_candidate(source):
     """Remove explicit continues only from the final paths of a loop suite.
 
@@ -143,3 +191,69 @@ def hoisted_return_candidates(source, scopes, *, limit=12):
         if candidate not in emitted:
             emitted.add(candidate)
             yield candidate
+
+
+def exception_return_candidates(source, scopes, *, limit=8):
+    """Restore terminal literal handlers followed by an unprotected return.
+
+    A renderer may emit `except: pass; else: return value; return False`.
+    Moving the literal return into falling-through handlers allows the else
+    return to follow the try, restoring the compiler's name allocation order.
+    Calls and other potentially raising post-handler expressions stay outside.
+    """
+    if limit < 1 or not hasattr(ast, "unparse") or len(source) > 1024 * 1024:
+        return
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, RecursionError):
+        return
+    parents = _parents(tree)
+    selected = []
+    for node in ast.walk(tree):
+        if (
+            not isinstance(node, ast.Try)
+            or node.finalbody
+            or not node.orelse
+            or not isinstance(node.orelse[-1], ast.Return)
+            or node not in parents
+            or _scope(node, parents) not in scopes
+        ):
+            continue
+        owner, field = parents[node]
+        suite = getattr(owner, field)
+        if not isinstance(suite, list):
+            continue
+        position = suite.index(node)
+        if position + 1 >= len(suite):
+            continue
+        tail = suite[position + 1]
+        if (
+            isinstance(tail, ast.Return)
+            and (tail.value is None or isinstance(tail.value, ast.Constant))
+            and any(not _terminal(handler.body) for handler in node.handlers)
+        ):
+            selected.append((node.lineno, node.col_offset))
+    groups = [[position] for position in selected[: max(0, limit - 1)]]
+    if selected and selected not in groups:
+        groups.append(selected)
+    for group in groups:
+        changed = copy.deepcopy(tree)
+        for position in group:
+            parent_map = _parents(changed)
+            node = next(
+                item
+                for item in ast.walk(changed)
+                if isinstance(item, ast.Try)
+                and (item.lineno, item.col_offset) == position
+            )
+            owner, field = parent_map[node]
+            suite = getattr(owner, field)
+            next_index = suite.index(node) + 1
+            terminal = suite[next_index]
+            for handler in node.handlers:
+                if not _terminal(handler.body):
+                    if len(handler.body) == 1 and isinstance(handler.body[0], ast.Pass):
+                        handler.body.clear()
+                    handler.body.append(copy.deepcopy(terminal))
+            suite[next_index] = node.orelse.pop()
+        yield ast.unparse(ast.fix_missing_locations(changed)) + "\n"

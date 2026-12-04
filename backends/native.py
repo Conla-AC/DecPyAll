@@ -332,15 +332,46 @@ def _translate(
 
         entries = coalesce_not_taken_gaps(instructions, entries)
     if code.co_flags & inspect.CO_ASYNC_GENERATOR:
-        from pydecall.backends.generator_regions import prepare_async_generator
+        from pydecall.backends.generator_regions import (
+            prepare_async_generator,
+            project_async_generator_yields,
+        )
 
-        instructions = prepare_async_generator(instructions, entries)
-        entries = ()
+        if any(item.opname == "GET_AWAITABLE" for item in instructions) or (
+            entries
+            and any(
+                entry.depth != 0
+                or not entry.lasti
+                or entry.target != instructions[-2].offset
+                for entry in entries
+            )
+        ):
+            from pydecall.backends.coroutine_regions import prepare_coroutine
+
+            instructions, entries = prepare_coroutine(
+                instructions, entries, frame_kind="async_generator"
+            )
+            instructions = project_async_generator_yields(instructions)
+        else:
+            instructions = prepare_async_generator(instructions, entries)
+            entries = ()
     elif code.co_flags & inspect.CO_GENERATOR:
         from pydecall.backends.generator_regions import prepare_generator
 
-        instructions = prepare_generator(instructions, entries)
-        entries = ()
+        if entries and any(
+            entry.depth != 0
+            or not entry.lasti
+            or entry.target != instructions[-2].offset
+            for entry in entries
+        ):
+            from pydecall.backends.coroutine_regions import prepare_coroutine
+
+            instructions, entries = prepare_coroutine(
+                instructions, entries, frame_kind="generator"
+            )
+        else:
+            instructions = prepare_generator(instructions, entries)
+            entries = ()
     elif code.co_flags & inspect.CO_COROUTINE:
         from pydecall.backends.coroutine_regions import prepare_coroutine
 
@@ -515,17 +546,20 @@ def _render(
                 "Pending region return has an unmodeled continuation"
             )
         if op == "SOURCE_AWAIT":
+            if value not in {None, 0}:
+                raise DecompilationError("Context await outside its entry/exit region")
             if not stack:
                 raise DecompilationError("Await operand stack is empty")
             stack.append(f"(await {stack.pop()})")
             continue
-        if op == "SOURCE_WITH":
+        if op in {"SOURCE_WITH", "SOURCE_ASYNC_WITH"}:
             if len(stack) != 1:
                 raise DecompilationError("Context manager expression stack differs")
             manager = stack.pop()
             alias, body = value
             binding = " as " + alias if alias else ""
-            lines.append(f"with {manager}{binding}:\n" + _block(body))
+            keyword = "async with" if op == "SOURCE_ASYNC_WITH" else "with"
+            lines.append(f"{keyword} {manager}{binding}:\n" + _block(body))
             continue
         if op == "SOURCE_COMPREHENSION":
             iterable = stack.pop()
@@ -593,7 +627,33 @@ def _render(
                 lines.append("(" + ", ".join(names) + ") = (" + values + ")")
                 stack.clear()
                 continue
-        if op in {"SETUP_FINALLY", "SETUP_EXCEPT"}:
+        if op in {"SETUP_WITH", "BEFORE_ASYNC_WITH"}:
+            if len(stack) != 1:
+                raise DecompilationError(
+                    "Block context manager expression stack differs"
+                )
+            from pydecall.backends.legacy_with_blocks import render_block_with
+
+            alias, body, asynchronous, continuation, index = render_block_with(
+                instructions,
+                index - 1,
+                end,
+                lambda items, begin, finish, tail_return=False: _render(
+                    items,
+                    offsets,
+                    begin,
+                    finish,
+                    module=module,
+                    private_class=private_class,
+                    tail_return=tail_return,
+                ),
+            )
+            manager = stack.pop()
+            binding = " as " + alias if alias else ""
+            keyword = "async with" if asynchronous else "with"
+            lines.append(f"{keyword} {manager}{binding}:\n" + _block(body))
+            lines.extend(continuation)
+        elif op in {"SETUP_FINALLY", "SETUP_EXCEPT"}:
             if stack:
                 raise DecompilationError(
                     "Historical protected block has a live expression stack"
@@ -1147,6 +1207,29 @@ def _render(
                 function = stack.pop()
                 sentinel = None
                 if (
+                    keyword_names is None
+                    and count == 1
+                    and isinstance(function, _Function)
+                    and function.code.co_name == "<genexpr>"
+                    and isinstance(arguments[0], _Iterator)
+                    and not function.defaults
+                    and not function.kwdefaults
+                    and not function.decorators
+                ):
+                    from pydecall.backends.generator_expressions import (
+                        render_generator_expression,
+                    )
+
+                    stack.append(
+                        render_generator_expression(
+                            function.code,
+                            arguments[0].source,
+                            _render,
+                            private_class=private_class,
+                        )
+                    )
+                    continue
+                if (
                     isinstance(function, str)
                     and count == 1
                     and isinstance(arguments[0], _Function)
@@ -1167,6 +1250,9 @@ def _render(
                 function = stack.pop()
                 sentinel = stack.pop() if stack else "missing"
             if sentinel is not None:
+                from pydecall.backends.formatted_strings import FormattedString
+                from pydecall.backends.sequence_regions import ListBuilder
+
                 generator = function if isinstance(function, _Function) else sentinel
                 argument = sentinel if isinstance(function, _Function) else function
                 if (
@@ -1180,7 +1266,10 @@ def _render(
                             sys.version_info[:2] >= (3, 15)
                             or sys.version_info[:3] == (3, 13, 4)
                         )
-                        and isinstance(argument, str)
+                        and isinstance(
+                            argument,
+                            (str, _Tuple, _Mapping, _Set, ListBuilder, FormattedString),
+                        )
                     )
                     and not generator.defaults
                     and not generator.kwdefaults
@@ -1605,7 +1694,12 @@ def _render(
             if target is None or not index <= target <= end:
                 raise DecompilationError("Backward or escaping conditional region")
             if (
-                op == "POP_JUMP_IF_TRUE"
+                op
+                in {
+                    "POP_JUMP_IF_TRUE",
+                    "POP_JUMP_IF_NONE",
+                    "POP_JUMP_IF_NOT_NONE",
+                }
                 and loop_head is not None
                 and index < target < end
                 and instructions[target - 1].opname
@@ -1633,7 +1727,12 @@ def _render(
                     loop_head=loop_head,
                     loop_breaks=loop_breaks,
                 )
-                lines.append(f"if {condition}:\n" + _block(body))
+                test = str(condition)
+                if op == "POP_JUMP_IF_NONE":
+                    test = f"({test}) is None"
+                elif op == "POP_JUMP_IF_NOT_NONE":
+                    test = f"({test}) is not None"
+                lines.append(f"if {test}:\n" + _block(body))
                 index = end
                 continue
             if op == "POP_JUMP_IF_TRUE":
