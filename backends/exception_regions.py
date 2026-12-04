@@ -19,9 +19,11 @@ def render_exception_region(instructions, entries, render):
 
         return render_with_region(instructions, entries, render)
     if any(item.opname == "LOAD_FAST_AND_CLEAR" for item in instructions):
-        from pydecall.backends.comprehension_regions import render_list_comprehension
+        from pydecall.backends.comprehension_regions import (
+            render_container_comprehension,
+        )
 
-        return render_list_comprehension(instructions, entries, render)
+        return render_container_comprehension(instructions, entries, render)
     checks = [
         index
         for index, item in enumerate(instructions)

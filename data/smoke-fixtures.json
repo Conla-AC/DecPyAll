@@ -47,6 +47,20 @@
     "async_context_await": "async def f(cm,x):\n    async with cm:\n        y=await x\n    return y\n",
     "async_context_alias": "async def f(cm,x):\n    async with cm as target:\n        target.value=x\n",
     "async_context_return": "async def f(cm,x):\n    async with cm as target:\n        return await x\n",
-    "async_context_yield": "async def f(cm,x):\n    async with cm:\n        yield await x\n"
+    "async_context_yield": "async def f(cm,x):\n    async with cm:\n        yield await x\n",
+    "nested_list_return": "def f(xs):\n    return [item for group in xs for item in inner(group)]\n",
+    "nested_tuple_bindings": "def f(xs):\n    result=[(a,b,c) for a,b in xs for c in inner(a)]\n    return result\n",
+    "nested_set_return": "def f(xs):\n    return {item for group in xs for item in group}\n",
+    "mapping_key_value_order": "def f(xs):\n    return {key(x):value(x) for x in xs}\n",
+    "list_attribute_destination": "def f(self,xs):\n    self.value=[x+1 for x in xs]\n",
+    "list_call_operand": "def f(xs):\n    return combine(first(), [x+1 for x in xs], last())\n",
+    "multiple_list_filters": "def f(xs,x):\n    result=[x for x in xs if first(x) if second(x)]\n    return x,result\n",
+    "nested_list_filters": "def f(xs):\n    return [y for x in xs if x for y in inner(x) if y]\n",
+    "captured_comprehension_callable": "def f(xs,fn):\n    return [fn(x) for x in xs]\n",
+    "three_comprehension_loops": "def f(xs):\n    return [(a,b,c) for a in xs for b in inner(a) for c in inner(b)]\n",
+    "mapping_none_filter": "def f(xs):\n    return {x:x+1 for x in xs if x is not None}\n",
+    "comprehension_conjunction_filter": "def f(xs):\n    return [x for x in xs if first(x) and second(x)]\n",
+    "comprehension_disjunction_filter": "def f(xs):\n    return [x for x in xs if first(x) or second(x)]\n",
+    "comprehension_none_disjunction": "def f(xs):\n    return [x for x in xs if x is None or first(x)]\n"
   }
 }

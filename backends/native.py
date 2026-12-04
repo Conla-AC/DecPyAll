@@ -561,14 +561,14 @@ def _render(
             keyword = "async with" if op == "SOURCE_ASYNC_WITH" else "with"
             lines.append(f"{keyword} {manager}{binding}:\n" + _block(body))
             continue
-        if op == "SOURCE_COMPREHENSION":
+        if op == "SOURCE_INLINE_COMPREHENSION":
+            from pydecall.backends.comprehension_clauses import comprehension_source
+
             iterable = stack.pop()
             if isinstance(iterable, _Iterator):
                 iterable = iterable.source
-            target, element, condition, multiline_filter = value
-            separator = "\n" if multiline_filter else " "
-            suffix = separator + "if " + condition if condition else ""
-            stack.append(f"[{element}{separator}for {target} in {iterable}{suffix}]")
+            kind, clauses, element = value
+            stack.append(comprehension_source(kind, clauses, element, iterable))
             continue
         if op in {"SOURCE_BLOCK", "RETURN_BLOCK", "RAISE_BLOCK"}:
             if (
@@ -1210,7 +1210,8 @@ def _render(
                     keyword_names is None
                     and count == 1
                     and isinstance(function, _Function)
-                    and function.code.co_name == "<genexpr>"
+                    and function.code.co_name
+                    in {"<genexpr>", "<listcomp>", "<setcomp>", "<dictcomp>"}
                     and isinstance(arguments[0], _Iterator)
                     and not function.defaults
                     and not function.kwdefaults
@@ -1219,9 +1220,18 @@ def _render(
                     from pydecall.backends.generator_expressions import (
                         render_generator_expression,
                     )
+                    from pydecall.backends.legacy_comprehensions import (
+                        render_legacy_comprehension,
+                    )
+
+                    renderer = (
+                        render_generator_expression
+                        if function.code.co_name == "<genexpr>"
+                        else render_legacy_comprehension
+                    )
 
                     stack.append(
-                        render_generator_expression(
+                        renderer(
                             function.code,
                             arguments[0].source,
                             _render,
@@ -1259,7 +1269,8 @@ def _render(
                     count == 0
                     and keyword_names is None
                     and isinstance(generator, _Function)
-                    and generator.code.co_name == "<genexpr>"
+                    and generator.code.co_name
+                    in {"<genexpr>", "<listcomp>", "<setcomp>", "<dictcomp>"}
                     and (
                         isinstance(argument, _Iterator)
                         or (
@@ -1278,9 +1289,18 @@ def _render(
                     from pydecall.backends.generator_expressions import (
                         render_generator_expression,
                     )
+                    from pydecall.backends.legacy_comprehensions import (
+                        render_legacy_comprehension,
+                    )
+
+                    renderer = (
+                        render_generator_expression
+                        if generator.code.co_name == "<genexpr>"
+                        else render_legacy_comprehension
+                    )
 
                     stack.append(
-                        render_generator_expression(
+                        renderer(
                             generator.code,
                             argument.source
                             if isinstance(argument, _Iterator)
