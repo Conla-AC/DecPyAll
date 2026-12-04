@@ -1,0 +1,1 @@
+"""PyDecAll core layer."""

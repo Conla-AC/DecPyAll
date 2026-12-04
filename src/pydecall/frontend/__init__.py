@@ -1,0 +1,1 @@
+"""PyDecAll frontend layer."""

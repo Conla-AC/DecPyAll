@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "PyDecAll"
+version = "0.2.0.dev1"
+description = "Fast, verified Python bytecode decompilation"
+requires-python = ">=3.12"
+readme = "README.md"
+
+[project.optional-dependencies]
+legacy = ["uncompyle6==3.9.3", "xdis==6.1.8"]
+dev = ["ruff==0.17.6"]
+
+[project.scripts]
+pydecall = "pydecall.interfaces.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pydecall = ["data/*.json"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/pydecall/backends/native.py" = ["UP036"]
+"src/pydecall/core/compat.py" = ["UP036", "B905"]
+"src/pydecall/validation/recompile.py" = ["UP036"]
+
+[tool.ruff.format]
+line-ending = "lf"

@@ -1,0 +1,77 @@
+"""Compile-only validation: recovered programs are never executed."""
+
+from __future__ import annotations
+
+import struct
+import sys
+import types
+
+from pydecall.core.errors import DecompilationError
+
+
+def constant_key(value):
+    """Preserve constant types and IEEE-754 bits instead of lossy repr strings."""
+    if isinstance(value, types.CodeType):
+        return ("code", fingerprint(value))
+    kind = type(value)
+    if kind in {type(None), bool, int, str, bytes, type(Ellipsis)}:
+        return (kind.__name__, value)
+    if kind is float:
+        return ("float", struct.pack(">d", value))
+    if kind is complex:
+        return ("complex", struct.pack(">dd", value.real, value.imag))
+    if kind is tuple:
+        return ("tuple", tuple(constant_key(item) for item in value))
+    if kind is slice:
+        return (
+            "slice",
+            tuple(constant_key(item) for item in (value.start, value.stop, value.step)),
+        )
+    if kind is frozenset:
+        return ("frozenset", frozenset(constant_key(item) for item in value))
+    raise DecompilationError(f"Cannot verify constant type {kind.__name__}")
+
+
+def fingerprint(code: types.CodeType) -> tuple:
+    """Compare executable structure, ignoring filenames and source locations."""
+    constants = tuple(constant_key(item) for item in code.co_consts)
+    return (
+        code.co_code,
+        constants,
+        code.co_names,
+        code.co_varnames,
+        code.co_freevars,
+        code.co_cellvars,
+        code.co_flags,
+        code.co_argcount,
+        code.co_posonlyargcount,
+        code.co_kwonlyargcount,
+        code.co_stacksize,
+        getattr(code, "co_exceptiontable", b""),
+        code.co_name,
+        getattr(code, "co_qualname", None),
+        code.co_nlocals,
+    )
+
+
+def verify(original: types.CodeType, source: str) -> bool:
+    """Require matching executable code, not merely syntactically valid output."""
+    rebuilt = compile(source, original.co_filename, "exec", dont_inherit=True)
+    return fingerprint(original) == fingerprint(rebuilt)
+
+
+def verified_source(original: types.CodeType, source: str) -> str | None:
+    """Repair bounded historical else layouts only after an exact mismatch."""
+    if verify(original, source):
+        return source
+    if sys.version_info[:2] >= (3, 12):
+        return None
+    from pydecall.backends.legacy_layout import flatten_else_candidates
+
+    for candidate in flatten_else_candidates(source):
+        try:
+            if verify(original, candidate):
+                return candidate
+        except (SyntaxError, ValueError):
+            continue
+    return None

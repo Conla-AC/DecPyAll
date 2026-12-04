@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "verified_runtime": "2.7.18",
+  "dependencies": {
+    "uncompyle6": "3.9.3",
+    "xdis": "6.1.8"
+  },
+  "mechanism": "Cloned code/constant graph, per-instance literal walker and lexical docstring repair",
+  "checks": [
+    "original file SHA256 unchanged",
+    "original code fingerprint unchanged",
+    "dependency global methods unchanged",
+    "target recompilation fingerprint matches"
+  ],
+  "observed_cases": [
+    "Unicode Chinese/quotes/escapes/emoji",
+    "byte literals incl valid UTF8 bytes",
+    "module/function/class/nested/empty docstrings",
+    "unicode_literals future flag",
+    "U+2028 row offsets",
+    "isolated surrogate sample"
+  ],
+  "limitations": [
+    "Not all legacy constants or control-flow shapes verified",
+    "No additional runtime series coverage"
+  ]
+}

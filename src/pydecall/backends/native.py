@@ -1,0 +1,1899 @@
+"""Conservative structured stack-to-source translation, gated by recompilation."""
+
+from __future__ import annotations
+import __future__
+
+import ast
+import inspect
+import sys
+import textwrap
+import types
+from dataclasses import replace
+
+from pydecall.backends.class_regions import align_class_lines, class_body_instructions
+from pydecall.backends.exception_regions import render_exception_region
+from pydecall.backends.loop_regions import (
+    for_break_regions,
+    normal_for_exit,
+    while_break_regions,
+)
+from pydecall.core.compat import dataclass, zip
+from pydecall.core.errors import DecompilationError, UnbalancedStackError
+from pydecall.frontend.instructions import decode_native
+from pydecall.validation.recompile import constant_key
+
+_BUILD_CLASS = object()
+_RETURN_REGION = object()
+
+
+@dataclass(frozen=True, slots=True)
+class _Class:
+    code: types.CodeType
+    bases: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Function:
+    code: types.CodeType
+    defaults: tuple[str, ...] = ()
+    kwdefaults: tuple[tuple[str, str], ...] = ()
+    decorators: tuple[str, ...] = ()
+    annotations: tuple[tuple[str, str], ...] = ()
+
+    def __str__(self):
+        if self.code.co_name != "<lambda>" or self.decorators or self.annotations:
+            raise DecompilationError("Function cannot be used as an inline expression")
+        body = _translate(self.code, module=False)
+        tree = ast.parse("def placeholder():\n" + textwrap.indent(body, "    "))
+        statements = tree.body[0].body
+        if len(statements) != 1 or not isinstance(statements[0], ast.Return):
+            raise DecompilationError("Lambda body is not a single expression")
+        parameters = _parameters(self.code, self.defaults, self.kwdefaults)
+        return f"(lambda {parameters}: {ast.unparse(statements[0].value)})"
+
+
+@dataclass(frozen=True, slots=True)
+class _Cell:
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class _Closure:
+    names: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Tuple:
+    items: tuple[str, ...]
+    constants: tuple | None = None
+
+    def __str__(self) -> str:
+        return "(" + ", ".join(self.items) + ("," if len(self.items) == 1 else "") + ")"
+
+
+@dataclass(frozen=True, slots=True)
+class _Mapping:
+    items: tuple[tuple[str, str], ...]
+    multiline: bool = False
+
+    def __str__(self) -> str:
+        separator = ",\n" if self.multiline else ", "
+
+        def key_source(key):
+            return str(key) if isinstance(key, _ExpressionKey) else repr(key)
+
+        return (
+            "{"
+            + separator.join(
+                f"**{value}"
+                if isinstance(key, _UnpackKey)
+                else f"{key_source(key)}: {value}"
+                for key, value in self.items
+            )
+            + "}"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _ExpressionKey:
+    source: str
+
+    def __str__(self):
+        return self.source
+
+
+@dataclass(frozen=True, slots=True)
+class _UnpackKey:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class _Set:
+    items: tuple[str, ...]
+
+    def __str__(self):
+        return "{" + ", ".join(self.items) + "}" if self.items else "{*()}"
+
+
+def _annotation_items(sequence, code):
+    if isinstance(sequence, _Mapping):
+        sequence = _Tuple(
+            tuple(
+                part for name, value in sequence.items for part in (repr(name), value)
+            )
+        )
+    if not isinstance(sequence, _Tuple) or len(sequence.items) % 2:
+        raise DecompilationError("Annotations require alternating names and values")
+    items = []
+    for offset in range(0, len(sequence.items), 2):
+        name = ast.literal_eval(sequence.items[offset])
+        expression = sequence.items[offset + 1]
+        if type(name) is not str or name != "return" and name not in code.co_varnames:
+            raise DecompilationError("Annotation name does not match a parameter")
+        if code.co_flags & __future__.annotations.compiler_flag:
+            expression = ast.literal_eval(expression)
+            if type(expression) is not str:
+                raise DecompilationError("Future annotation must be a string")
+        ast.parse(expression, mode="eval")
+        items.append((name, expression))
+    if len(dict(items)) != len(items):
+        raise DecompilationError("Duplicate annotation names")
+    return tuple(items)
+
+
+def _deferred_annotations(function, target):
+    """Recover PEP 649 expressions without evaluating the annotation function."""
+    if not isinstance(function, _Function) or function.code.co_name != "__annotate__":
+        raise DecompilationError(
+            "Deferred annotations require an annotation code object"
+        )
+    decoded = decode_native(function.code)
+    items = decoded.instructions
+    begin = 0
+    while begin < len(items) and items[begin].opname in {
+        "RESUME",
+        "COPY_FREE_VARS",
+        "MAKE_CELL",
+    }:
+        begin += 1
+    guard = items[begin : begin + 4]
+    if not (
+        len(guard) == 4
+        and guard[0].opname in {"LOAD_FAST", "LOAD_FAST_BORROW"}
+        and guard[0].argval == "format"
+        and guard[1].argval == 2
+        and guard[2].opname == "COMPARE_OP"
+        and guard[2].argrepr == ">"
+        and guard[3].opname == "POP_JUMP_IF_FALSE"
+    ):
+        raise DecompilationError("Unknown deferred annotation format guard")
+    offsets = {item.offset: i for i, item in enumerate(items)}
+    body_start = offsets.get(guard[3].jump_target)
+    if body_start is None:
+        raise DecompilationError("Unknown deferred annotation body target")
+    rejected = [
+        item for item in items[begin + 4 : body_start] if item.opname != "NOT_TAKEN"
+    ]
+    if not (
+        len(rejected) == 2
+        and rejected[0].opname == "LOAD_COMMON_CONSTANT"
+        and rejected[0].argrepr == "NotImplementedError"
+        and rejected[1].opname == "RAISE_VARARGS"
+        and rejected[1].arg == 1
+    ):
+        raise DecompilationError("Unknown deferred annotation rejection path")
+    lines = _render(items, offsets, body_start, len(items), module=False)
+    tree = ast.parse("def placeholder():\n" + _block(lines))
+    body = tree.body[0].body
+    if (
+        len(body) != 1
+        or not isinstance(body[0], ast.Return)
+        or not isinstance(body[0].value, ast.Dict)
+    ):
+        raise DecompilationError(
+            "Deferred annotation body must return a literal mapping"
+        )
+    result = []
+    for key, value in zip(body[0].value.keys, body[0].value.values, strict=True):
+        if not isinstance(key, ast.Constant) or type(key.value) is not str:
+            raise DecompilationError("Deferred annotation name is not a string")
+        if key.value != "return" and key.value not in target.co_varnames:
+            raise DecompilationError(
+                "Deferred annotation name does not match a parameter"
+            )
+        expression = ast.unparse(value)
+        if target.co_flags & __future__.annotations.compiler_flag:
+            if not isinstance(value, ast.Constant) or type(value.value) is not str:
+                raise DecompilationError("Future annotation must preserve its string")
+            expression = value.value
+        result.append((key.value, expression))
+    if len(dict(result)) != len(result):
+        raise DecompilationError("Duplicate deferred annotation names")
+    return tuple(result)
+
+
+@dataclass(frozen=True, slots=True)
+class _KeywordExpansion:
+    sources: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Slice:
+    parts: tuple[str, ...]
+
+    def __str__(self):
+        return ":".join(self.parts)
+
+
+@dataclass(frozen=True, slots=True)
+class _Iterator:
+    source: str
+
+
+@dataclass(frozen=True, slots=True)
+class _Augment:
+    left: str
+    operator: str
+    right: str
+
+
+def _parameters(
+    code: types.CodeType,
+    defaults: tuple[str, ...] = (),
+    kwdefaults: tuple[tuple[str, str], ...] = (),
+    annotations: tuple[tuple[str, str], ...] = (),
+) -> str:
+    if code.co_flags & (inspect.CO_ASYNC_GENERATOR | inspect.CO_ITERABLE_COROUTINE):
+        raise DecompilationError(
+            "Generator/coroutine reconstruction is not implemented"
+        )
+    names = code.co_varnames
+    annotation_map = dict(annotations)
+
+    def parameter(name):
+        return name + ": " + annotation_map[name] if name in annotation_map else name
+
+    positional = [parameter(name) for name in names[: code.co_argcount]]
+    default_start = len(positional) - len(defaults)
+    if default_start < 0:
+        raise DecompilationError("Too many positional defaults")
+    for index, expression in enumerate(defaults, default_start):
+        positional[index] += "=" + expression
+    if code.co_posonlyargcount:
+        positional.insert(code.co_posonlyargcount, "/")
+    kwonly = list(names[code.co_argcount : code.co_argcount + code.co_kwonlyargcount])
+    keyword_defaults = dict(kwdefaults)
+    if len(keyword_defaults) != len(kwdefaults) or not keyword_defaults.keys() <= set(
+        kwonly
+    ):
+        raise DecompilationError("Invalid keyword-only defaults")
+    kwonly = [
+        parameter(name) + "=" + keyword_defaults[name]
+        if name in keyword_defaults
+        else parameter(name)
+        for name in kwonly
+    ]
+    extra = code.co_argcount + code.co_kwonlyargcount
+    if code.co_flags & inspect.CO_VARARGS:
+        positional.append("*" + parameter(names[extra]))
+        extra += 1
+    elif kwonly:
+        positional.append("*")
+    positional.extend(kwonly)
+    if code.co_flags & inspect.CO_VARKEYWORDS:
+        positional.append("**" + parameter(names[extra]))
+    return ", ".join(positional)
+
+
+def translate(code: types.CodeType) -> str:
+    """Recover supported module statements; never invent missing semantics."""
+    if code.co_name != "<module>":
+        raise DecompilationError("Expected a module code object")
+    source = _translate(code, module=True)
+    return (
+        align_class_lines(source, code) if sys.version_info[:2] >= (3, 13) else source
+    )
+
+
+def _translate(
+    code: types.CodeType,
+    *,
+    module: bool,
+    class_body: bool = False,
+    lexical_class: str | None = None,
+) -> str:
+    if module and (code.co_freevars or code.co_cellvars):
+        raise DecompilationError("Module code cannot own closure variables")
+    decoded = decode_native(code)
+    instructions = decoded.instructions
+    from pydecall.backends.constant_origins import annotate_integer_origins
+
+    instructions = annotate_integer_origins(code, instructions)
+    entries = decoded.exception_entries
+    if code.co_flags & inspect.CO_GENERATOR:
+        from pydecall.backends.generator_regions import prepare_generator
+
+        instructions = prepare_generator(instructions, entries)
+        entries = ()
+    elif code.co_flags & inspect.CO_COROUTINE:
+        from pydecall.backends.coroutine_regions import prepare_coroutine
+
+        instructions, entries = prepare_coroutine(instructions, entries)
+    if class_body:
+        instructions = class_body_instructions(code, instructions)
+    offsets = {
+        instruction.offset: index for index, instruction in enumerate(instructions)
+    }
+    if entries:
+
+        def render(items, start, end, *, expression=False, tail_return=False):
+            return _render(
+                items,
+                offsets,
+                start,
+                end,
+                module=module or class_body,
+                expression_only=expression,
+                tail_return=tail_return,
+                private_class=code.co_name if class_body else lexical_class,
+            )
+
+        lines = render_exception_region(instructions, entries, render)
+    else:
+        lines = _render(
+            instructions,
+            offsets,
+            0,
+            len(instructions),
+            module=module or class_body,
+            private_class=code.co_name if class_body else lexical_class,
+        )
+    if not module:
+        nonlocals = sorted(
+            {
+                item.argval
+                for item in instructions
+                if item.opname in {"STORE_DEREF", "DELETE_DEREF"}
+                and item.argval in code.co_freevars
+            }
+        )
+        globals_ = sorted(
+            {
+                item.argval
+                for item in instructions
+                if item.opname in {"STORE_GLOBAL", "DELETE_GLOBAL"}
+            }
+        )
+        if globals_:
+            lines.insert(0, "global " + ", ".join(globals_))
+        if nonlocals:
+            lines.insert(0, "nonlocal " + ", ".join(nonlocals))
+    if (
+        not module
+        and not class_body
+        and code.co_consts
+        and isinstance(code.co_consts[0], str)
+        and (sys.version_info[:2] < (3, 14) or code.co_flags & inspect.CO_HAS_DOCSTRING)
+    ):
+        lines.insert(0, repr(code.co_consts[0]))
+    return "\n".join(lines) + "\n" if lines else "pass\n"
+
+
+def _block(lines: list[str]) -> str:
+    return textwrap.indent("\n".join(lines) if lines else "pass", "    ")
+
+
+def _render(
+    instructions,
+    offsets,
+    start: int,
+    end: int,
+    *,
+    module: bool,
+    loop_head: int | None = None,
+    loop_breaks: dict[int, int] | None = None,
+    expression_only: bool = False,
+    tail_return: bool = False,
+    private_class: str | None = None,
+) -> list[str]:
+    """Render forward, stack-balanced regions; refuse unstructured edges."""
+    stack: list = []
+    lines: list[str] = []
+    index = start
+    expression_start = start
+    raising_region = False
+    keyword_names = None
+    while index < end:
+        if not stack:
+            expression_start = index
+        instruction = instructions[index]
+        index += 1
+        op = instruction.opname
+        value = instruction.argval
+        if raising_region and op not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}:
+            raise DecompilationError("Raising region has an unmodeled continuation")
+        if any(value is _RETURN_REGION for value in stack) and op not in {
+            "NOP",
+            "NOT_TAKEN",
+            "PRECALL",
+            "EXTENDED_ARG",
+        }:
+            raise DecompilationError(
+                "Pending region return has an unmodeled continuation"
+            )
+        if op == "SOURCE_AWAIT":
+            if not stack:
+                raise DecompilationError("Await operand stack is empty")
+            stack.append(f"(await {stack.pop()})")
+            continue
+        if op == "SOURCE_WITH":
+            if len(stack) != 1:
+                raise DecompilationError("Context manager expression stack differs")
+            manager = stack.pop()
+            alias, body = value
+            binding = " as " + alias if alias else ""
+            lines.append(f"with {manager}{binding}:\n" + _block(body))
+            continue
+        if op == "SOURCE_COMPREHENSION":
+            iterable = stack.pop()
+            if isinstance(iterable, _Iterator):
+                iterable = iterable.source
+            target, element, condition, multiline_filter = value
+            separator = "\n" if multiline_filter else " "
+            suffix = separator + "if " + condition if condition else ""
+            stack.append(f"[{element}{separator}for {target} in {iterable}{suffix}]")
+            continue
+        if op in {"SOURCE_BLOCK", "RETURN_BLOCK", "RAISE_BLOCK"}:
+            if (
+                stack
+                or not isinstance(value, tuple)
+                or not all(isinstance(line, str) for line in value)
+            ):
+                raise DecompilationError("Invalid opaque statement region")
+            lines.extend(value)
+            if op == "RETURN_BLOCK":
+                stack.append(_RETURN_REGION)
+            if op == "RAISE_BLOCK":
+                raising_region = True
+            continue
+        if loop_breaks and index - 1 in loop_breaks:
+            resume = loop_breaks[index - 1]
+            if stack or resume > end:
+                raise DecompilationError(
+                    "Break epilogue crosses its stack-balanced region"
+                )
+            if instruction.opname != "REGION_BREAK_EXIT":
+                lines.append("break")
+            index = resume
+            continue
+        if op in {
+            "RESUME",
+            "CACHE",
+            "NOP",
+            "EXTENDED_ARG",
+            "MAKE_CELL",
+            "COPY_FREE_VARS",
+            "PRECALL",
+            "TO_BOOL",
+            "NOT_TAKEN",
+        }:
+            continue
+        if (
+            op
+            in {
+                "STORE_FAST",
+                "STORE_NAME",
+                "STORE_GLOBAL",
+                "STORE_DEREF",
+                "STORE_FAST_STORE_FAST",
+                "STORE_FAST_LOAD_FAST",
+            }
+            and len(stack) >= 2
+            and all(isinstance(value, (str, _Tuple, _Mapping)) for value in stack)
+        ):
+            from pydecall.backends.assignment_regions import parallel_assignment
+
+            assignment = parallel_assignment(instructions, index - 1, end, len(stack))
+            if assignment is not None:
+                names, index, instructions = assignment
+                values = ", ".join(str(value) for value in stack)
+                lines.append("(" + ", ".join(names) + ") = (" + values + ")")
+                stack.clear()
+                continue
+        if op == "IMPORT_NAME":
+            from pydecall.backends.import_regions import render_import
+
+            imported = stack.pop()
+            level = ast.literal_eval(str(stack.pop()))
+            fromlist = (
+                imported.constants
+                if isinstance(imported, _Tuple)
+                else ast.literal_eval(str(imported))
+            )
+            statement, index = render_import(
+                instructions, index - 1, end, level, fromlist
+            )
+            lines.append(statement)
+        elif op == "SWAP":
+            from pydecall.backends.comparison_regions import chained_statement
+
+            if len(stack) < 2:
+                raise DecompilationError("Chained comparison stack underflow")
+            instructions, index, right, operators = chained_statement(
+                instructions,
+                offsets,
+                index - 1,
+                end,
+                lambda begin, finish, items=instructions: _render(
+                    items,
+                    offsets,
+                    begin,
+                    finish,
+                    module=module,
+                    private_class=private_class,
+                    expression_only=True,
+                )[0],
+            )
+            middle, left = stack.pop(), stack.pop()
+            stack.append(f"({left} {operators[0]} {middle} {operators[1]} {right})")
+        elif op == "COPY":
+            from pydecall.backends.attribute_assignments import attribute_augment
+
+            augmented = attribute_augment(
+                instructions,
+                index - 1,
+                end,
+                lambda begin, finish, items=instructions: _render(
+                    items,
+                    offsets,
+                    begin,
+                    finish,
+                    module=module,
+                    private_class=private_class,
+                    expression_only=True,
+                )[0],
+            )
+            if augmented is not None:
+                if len(stack) != 1:
+                    raise DecompilationError("Augmented attribute owner stack differs")
+                name, operator, right, index = augmented
+                prefix = "_" + private_class.lstrip("_") if private_class else ""
+                if (
+                    prefix
+                    and name.startswith(prefix + "__")
+                    and not name.endswith("__")
+                ):
+                    name = name[len(prefix) :]
+                lines.append(f"({stack.pop()}).{name} {operator} {right}")
+                continue
+            from pydecall.backends.assignment_regions import assignment_chain
+
+            chain = assignment_chain(instructions, index - 1, end)
+            if chain is not None:
+                if instruction.arg != 1 or len(stack) != 1:
+                    raise DecompilationError("Assignment chain stack not balanced")
+                names, index = chain
+                lines.append(" = ".join(names) + " = " + str(stack.pop()))
+                continue
+            if (
+                instruction.arg == 1
+                and stack
+                and index < end
+                and instructions[index].opname == "STORE_FAST_LOAD_FAST"
+            ):
+                names = instructions[index].argval
+                if (
+                    not isinstance(names, tuple)
+                    or len(names) != 2
+                    or any(
+                        type(name) is not str or not name.isidentifier()
+                        for name in names
+                    )
+                ):
+                    raise DecompilationError("Fused named-expression binding differs")
+                target_name, following_load = names
+                stack.append(f"({target_name} := {stack.pop()})")
+                stack.append(following_load)
+                index += 1
+                continue
+            if (
+                instruction.arg == 1
+                and stack
+                and index < end
+                and instructions[index].opname
+                in {"STORE_FAST", "STORE_NAME", "STORE_GLOBAL", "STORE_DEREF"}
+                and type(instructions[index].argval) is str
+                and instructions[index].argval.isidentifier()
+            ):
+                target_name = instructions[index].argval
+                stack.append(f"({target_name} := {stack.pop()})")
+                index += 1
+                continue
+            from pydecall.backends.expression_regions import (
+                shared_short_circuit,
+                short_circuit_region,
+            )
+
+            if instruction.arg != 1 or not stack:
+                raise DecompilationError("Unmodeled expression stack copy")
+            right_start, target, operator = short_circuit_region(
+                instructions, offsets, index - 1, end
+            )
+            shared = shared_short_circuit(
+                instructions, offsets, right_start, target, end
+            )
+            if shared is not None:
+                middle_end, last_start, join, outer_operator = shared
+                if operator == outer_operator:
+                    raise DecompilationError(
+                        "Unexpected shared boolean branch polarity"
+                    )
+                middle = _render(
+                    instructions,
+                    offsets,
+                    right_start,
+                    middle_end,
+                    module=module,
+                    private_class=private_class,
+                    expression_only=True,
+                )[0]
+                last = _render(
+                    instructions,
+                    offsets,
+                    last_start,
+                    join,
+                    module=module,
+                    private_class=private_class,
+                    expression_only=True,
+                )[0]
+                left = stack.pop()
+                stack.append(f"(({left} {operator} {middle}) {outer_operator} {last})")
+                index = join
+                continue
+            right = _render(
+                instructions,
+                offsets,
+                right_start,
+                target,
+                module=module,
+                private_class=private_class,
+                expression_only=True,
+            )[0]
+            left = stack.pop()
+            stack.append(f"({left} {operator} {right})")
+            index = target
+        elif op in {"LOAD_CONST", "LOAD_SMALL_INT", "LOAD_COMMON_CONSTANT"}:
+            if value is Ellipsis:
+                stack.append("...")
+                continue
+            if type(value) is frozenset:
+                constant_key(value)
+                stack.append(_Set(tuple(sorted(repr(item) for item in value))))
+                continue
+            if type(value) is int and instruction.argrepr.startswith(
+                "SOURCE_FOLDED_INT:"
+            ):
+                stack.append(instruction.argrepr[len("SOURCE_FOLDED_INT:") :])
+                continue
+            if type(value) is slice:
+                constant_key(value)
+                parts = (
+                    (value.start, value.stop)
+                    if value.step is None
+                    else (value.start, value.stop, value.step)
+                )
+                stack.append(_Slice(tuple(repr(item) for item in parts)))
+                continue
+            if isinstance(value, types.CodeType):
+                stack.append(value)
+                continue
+            if type(value) is tuple:
+                constant_key(value)
+                stack.append(_Tuple(tuple(repr(item) for item in value), value))
+                continue
+            if type(value) not in {str, bytes, int, float, complex, bool, type(None)}:
+                raise DecompilationError("Unsupported constant type")
+            stack.append(repr(value))
+        elif op in {"BUILD_TUPLE", "BUILD_LIST", "BUILD_SET"}:
+            values = tuple(stack.pop() for _ in range(instruction.arg))[::-1]
+            if (
+                sys.version_info[:2] >= (3, 13)
+                and op == "BUILD_TUPLE"
+                and index + 2 < end
+                and instructions[index].opname == "LOAD_CONST"
+                and isinstance(instructions[index].argval, types.CodeType)
+                and values == instructions[index].argval.co_freevars
+                and instructions[index + 1].opname == "MAKE_FUNCTION"
+                and instructions[index + 2].opname == "SET_FUNCTION_ATTRIBUTE"
+                and instructions[index + 2].arg == 8
+            ):
+                stack.append(_Closure(values))
+                continue
+            if (
+                op == "BUILD_TUPLE"
+                and values
+                and all(isinstance(item, _Cell) for item in values)
+            ):
+                stack.append(_Closure(tuple(item.name for item in values)))
+                continue
+            items = tuple(str(item) for item in values)
+            if op == "BUILD_SET":
+                stack.append(_Set(items))
+            elif op == "BUILD_TUPLE":
+                stack.append(_Tuple(items))
+            else:
+                separator = ", "
+                if (
+                    sys.version_info[:2] >= (3, 13)
+                    and len(items) >= 2
+                    and index >= 3
+                    and all(
+                        item.opname
+                        in {"LOAD_FAST", "LOAD_FAST_BORROW", "LOAD_FAST_CHECK"}
+                        for item in instructions[index - 3 : index - 1]
+                    )
+                ):
+                    separator = ",\n"
+                from pydecall.backends.sequence_regions import ListBuilder
+
+                stack.append(ListBuilder(items, separator))
+        elif op == "BUILD_CONST_KEY_MAP":
+            keys = stack.pop()
+            if (
+                not isinstance(keys, _Tuple)
+                or keys.constants is None
+                or len(keys.constants) != instruction.arg
+            ):
+                raise DecompilationError("Constant map requires literal string keys")
+            values = tuple(str(stack.pop()) for _ in range(instruction.arg))[::-1]
+            separate_loads = (
+                sys.version_info[:2] >= (3, 13)
+                and len(values) >= 2
+                and index >= 4
+                and all(
+                    item.opname in {"LOAD_FAST", "LOAD_FAST_BORROW", "LOAD_FAST_CHECK"}
+                    for item in instructions[index - 4 : index - 2]
+                )
+            )
+            stack.append(
+                _Mapping(
+                    tuple(
+                        zip(
+                            (
+                                key if type(key) is str else _ExpressionKey(repr(key))
+                                for key in keys.constants
+                            ),
+                            values,
+                            strict=True,
+                        )
+                    ),
+                    separate_loads,
+                )
+            )
+        elif op == "BUILD_MAP":
+            pairs = []
+            for _ in range(instruction.arg):
+                expression, key_expression = str(stack.pop()), str(stack.pop())
+                try:
+                    key = ast.literal_eval(key_expression)
+                except (ValueError, SyntaxError):
+                    key = _ExpressionKey(key_expression)
+                if type(key) is not str:
+                    key = _ExpressionKey(key_expression)
+                pairs.append((key, expression))
+            stack.append(_Mapping(tuple(reversed(pairs))))
+        elif op in {
+            "LOAD_NAME",
+            "LOAD_FAST",
+            "LOAD_FAST_CHECK",
+            "LOAD_FAST_BORROW",
+            "LOAD_GLOBAL",
+            "LOAD_DEREF",
+        }:
+            null_call = (
+                op == "LOAD_GLOBAL"
+                and sys.version_info[:2] >= (3, 11)
+                and instruction.arg & 1
+            )
+            if null_call and sys.version_info[:2] <= (3, 12):
+                stack.append(None)  # NULL call sentinel, not Python None.
+            stack.append(str(value))
+            if null_call and sys.version_info[:2] >= (3, 13):
+                stack.append(None)
+        elif op in {"LOAD_FAST_LOAD_FAST", "LOAD_FAST_BORROW_LOAD_FAST_BORROW"}:
+            stack.extend(value)
+        elif op == "LOAD_CLOSURE":
+            stack.append(_Cell(str(value)))
+        elif op == "LOAD_BUILD_CLASS":
+            stack.append(_BUILD_CLASS)
+        elif op in {"LOAD_ATTR", "LOAD_METHOD"}:
+            prefix = "_" + private_class.lstrip("_") if private_class else ""
+            if prefix and value.startswith(prefix + "__") and not value.endswith("__"):
+                value = value[len(prefix) :]
+            attribute = f"({stack.pop()}).{value}"
+            if (
+                op == "LOAD_METHOD"
+                or sys.version_info[:2] >= (3, 12)
+                and instruction.arg & 1
+            ):
+                if sys.version_info[:2] >= (3, 13):
+                    stack.extend((attribute, None))
+                else:
+                    stack.extend((None, attribute))
+            else:
+                stack.append(attribute)
+        elif op == "LOAD_SUPER_ATTR":
+            receiver, owner, function = stack.pop(), stack.pop(), stack.pop()
+            if function != "super":
+                raise DecompilationError(
+                    "Super attribute requires the compiler's super name"
+                )
+            if instruction.arg & 2:
+                arguments = f"{owner}, {receiver}"
+            elif owner == "__class__":
+                arguments = ""
+            else:
+                raise DecompilationError("Implicit super class cell does not match")
+            attribute = f"(super({arguments})).{value}"
+            if instruction.arg & 1:
+                stack.extend(
+                    (attribute, None)
+                    if sys.version_info[:2] >= (3, 13)
+                    else (None, attribute)
+                )
+            else:
+                stack.append(attribute)
+        elif op == "STORE_ATTR":
+            prefix = "_" + private_class.lstrip("_") if private_class else ""
+            if prefix and value.startswith(prefix + "__") and not value.endswith("__"):
+                value = value[len(prefix) :]
+            owner, expression = stack.pop(), stack.pop()
+            lines.append(f"({owner}).{value} = {expression}")
+        elif op == "PUSH_NULL":
+            stack.append(None)
+        elif op == "GET_ITER":
+            stack.append(_Iterator(stack.pop()))
+        elif op == "FOR_ITER":
+            iterator = stack.pop()
+            if not isinstance(iterator, _Iterator) or stack:
+                raise DecompilationError("Unsupported iterator stack layout")
+            stop = offsets.get(instruction.jump_target)
+            if stop is None or not index < stop < end:
+                raise DecompilationError("For-loop exit escapes the region")
+            if (
+                sys.version_info[:2] >= (3, 12)
+                and instructions[stop].opname != "END_FOR"
+            ):
+                raise DecompilationError("Noncanonical for-loop/break layout")
+            from pydecall.backends.loop_bindings import loop_binding
+
+            view, body_start, target_name = loop_binding(instructions, index, stop)
+            breaks, join = for_break_regions(view, offsets, body_start, stop, end)
+            body_end = stop
+            if (
+                sys.version_info[:2] < (3, 12)
+                and not breaks
+                and view[stop - 1].opname == "JUMP_BACKWARD"
+                and view[stop - 1].jump_target == instruction.offset
+            ):
+                body_end -= 1
+            body = _render(
+                view,
+                offsets,
+                body_start,
+                body_end,
+                module=module,
+                private_class=private_class,
+                loop_head=instruction.offset,
+                loop_breaks=breaks,
+            )
+            lines.append(f"for {target_name} in {iterator.source}:\n" + _block(body))
+            normal_exit = normal_for_exit(instructions, stop, end)
+            if join > normal_exit:
+                otherwise = _render(
+                    instructions,
+                    offsets,
+                    normal_exit,
+                    join,
+                    module=module,
+                    private_class=private_class,
+                )
+                lines.append("else:\n" + _block(otherwise))
+            index = join
+        elif op == "CALL_FUNCTION_EX":
+            if instruction.arg not in {0, 1, None}:
+                raise DecompilationError("Invalid star-call flags")
+            keywords = (
+                stack.pop()
+                if sys.version_info[:2] >= (3, 14) or instruction.arg
+                else None
+            )
+            arguments = stack.pop()
+            if sys.version_info[:2] >= (3, 13):
+                sentinel, function = stack.pop(), stack.pop()
+            else:
+                function, sentinel = stack.pop(), stack.pop()
+            if sentinel is not None or function is _BUILD_CLASS:
+                raise DecompilationError("Implicit star-call binding not modeled")
+            if keywords is not None and not isinstance(keywords, _KeywordExpansion):
+                raise DecompilationError("Unmodeled star keyword expansion")
+            suffix = (
+                "".join(", **" + source for source in keywords.sources)
+                if keywords is not None
+                else ""
+            )
+            stack.append(f"{function}(*{arguments}{suffix})")
+        elif op == "DICT_MERGE":
+            update, mapping = stack.pop(), stack.pop()
+            if instruction.arg != 1:
+                raise DecompilationError("Unsupported keyword merge depth")
+            if isinstance(mapping, _Mapping) and not mapping.items:
+                sources = ()
+            elif isinstance(mapping, _KeywordExpansion):
+                sources = mapping.sources
+            else:
+                raise DecompilationError("Keyword merge prefix not modeled")
+            stack.append(_KeywordExpansion(sources + (str(update),)))
+        elif op == "KW_NAMES":
+            if keyword_names is not None or type(value) is not tuple:
+                raise DecompilationError("Invalid keyword-call metadata")
+            keyword_names = value
+        elif op in {
+            "CALL",
+            "CALL_KW",
+            "CALL_FUNCTION",
+            "CALL_FUNCTION_KW",
+            "CALL_METHOD",
+        }:
+            if op in {"CALL_KW", "CALL_FUNCTION_KW"}:
+                names = stack.pop()
+                if not isinstance(names, _Tuple) or names.constants is None:
+                    raise DecompilationError("Keyword names must be a constant tuple")
+                keyword_names = names.constants
+            count = instruction.arg
+            if keyword_names is not None and (
+                len(keyword_names) > count
+                or len(set(keyword_names)) != len(keyword_names)
+                or any(
+                    type(name) is not str or not name.isidentifier()
+                    for name in keyword_names
+                )
+            ):
+                raise DecompilationError("Invalid keyword argument names")
+            arguments = [stack.pop() for _ in range(count)][::-1]
+            if op in {"CALL_FUNCTION", "CALL_FUNCTION_KW"}:
+                function = stack.pop()
+                sentinel = None
+                if (
+                    isinstance(function, str)
+                    and count == 1
+                    and isinstance(arguments[0], _Function)
+                    and arguments[0].code.co_name != "<lambda>"
+                ):
+                    stack.append(
+                        replace(
+                            arguments[0],
+                            decorators=(function,) + arguments[0].decorators,
+                        )
+                    )
+                    keyword_names = None
+                    continue
+            elif sys.version_info[:2] >= (3, 13):
+                sentinel = stack.pop()
+                function = stack.pop()
+            else:
+                function = stack.pop()
+                sentinel = stack.pop() if stack else "missing"
+            if sentinel is not None:
+                generator = function if isinstance(function, _Function) else sentinel
+                argument = sentinel if isinstance(function, _Function) else function
+                if (
+                    count == 0
+                    and keyword_names is None
+                    and isinstance(generator, _Function)
+                    and generator.code.co_name == "<genexpr>"
+                    and (
+                        isinstance(argument, _Iterator)
+                        or sys.version_info[:2] >= (3, 15)
+                        and isinstance(argument, str)
+                    )
+                    and not generator.defaults
+                    and not generator.kwdefaults
+                    and not generator.decorators
+                ):
+                    from pydecall.backends.generator_expressions import (
+                        render_generator_expression,
+                    )
+
+                    stack.append(
+                        render_generator_expression(
+                            generator.code,
+                            argument.source
+                            if isinstance(argument, _Iterator)
+                            else argument,
+                            _render,
+                            private_class=private_class,
+                        )
+                    )
+                    continue
+                decorated = function if isinstance(function, _Function) else sentinel
+                decorator = sentinel if isinstance(function, _Function) else function
+                if (
+                    count == 0
+                    and keyword_names is None
+                    and isinstance(decorated, _Function)
+                    and isinstance(decorator, str)
+                ):
+                    stack.append(
+                        replace(
+                            decorated, decorators=(decorator,) + decorated.decorators
+                        )
+                    )
+                    continue
+                raise DecompilationError("Unsupported method/implicit-argument call")
+            if function is _BUILD_CLASS:
+                if keyword_names:
+                    raise DecompilationError("Class keyword arguments not modeled")
+                if (
+                    len(arguments) < 2
+                    or not isinstance(arguments[0], _Function)
+                    or arguments[1] != repr(arguments[0].code.co_name)
+                    or arguments[0].defaults
+                    or arguments[0].kwdefaults
+                ):
+                    raise DecompilationError("Unsupported class builder arguments")
+                stack.append(
+                    _Class(arguments[0].code, tuple(str(arg) for arg in arguments[2:]))
+                )
+            else:
+                args = [str(arg) for arg in arguments]
+                if keyword_names:
+                    begin = len(args) - len(keyword_names)
+                    for position, name in enumerate(keyword_names, begin):
+                        args[position] = name + "=" + args[position]
+                stack.append(f"{function}({', '.join(args)})")
+            keyword_names = None
+        elif op == "MAP_ADD":
+            item, key = stack.pop(), stack.pop()
+            if instruction.arg != 1 or not stack or not isinstance(stack[-1], _Mapping):
+                raise DecompilationError("Nonliteral MAP_ADD region not modeled")
+            mapping = stack.pop()
+            try:
+                literal_key = ast.literal_eval(str(key))
+            except (ValueError, SyntaxError):
+                literal_key = _ExpressionKey(str(key))
+            if type(literal_key) is not str:
+                literal_key = _ExpressionKey(str(key))
+            stack.append(_Mapping(mapping.items + ((literal_key, str(item)),)))
+        elif op in {"SET_UPDATE", "SET_ADD"}:
+            update = stack.pop()
+            if instruction.arg != 1 or not stack or not isinstance(stack[-1], _Set):
+                raise DecompilationError("Set update depth is not modeled")
+            original = stack.pop()
+            items = (
+                update.items
+                if op == "SET_UPDATE" and isinstance(update, _Set)
+                else (("*" if op == "SET_UPDATE" else "") + str(update),)
+            )
+            stack.append(_Set(original.items + items))
+        elif op == "DICT_UPDATE":
+            update = stack.pop()
+            if instruction.arg != 1 or not stack or not isinstance(stack[-1], _Mapping):
+                raise DecompilationError("Nonliteral dictionary update not modeled")
+            mapping = stack.pop()
+            has_unpack = any(isinstance(key, _UnpackKey) for key, _ in mapping.items)
+            if isinstance(update, _Mapping) and (
+                has_unpack or len(mapping.items) >= 17
+            ):
+                stack.append(_Mapping(mapping.items + update.items))
+            else:
+                stack.append(_Mapping(mapping.items + ((_UnpackKey(), str(update)),)))
+        elif op in {
+            "FORMAT_VALUE",
+            "CONVERT_VALUE",
+            "FORMAT_SIMPLE",
+            "FORMAT_WITH_SPEC",
+            "BUILD_STRING",
+        }:
+            from pydecall.backends.formatted_strings import (
+                Conversion,
+                FormattedString,
+                format_value,
+                string_parts,
+            )
+
+            if op == "CONVERT_VALUE":
+                stack.append(Conversion(str(stack.pop()), instruction.arg))
+            elif op == "BUILD_STRING":
+                segments = [stack.pop() for _ in range(instruction.arg)][::-1]
+                stack.append(
+                    FormattedString(
+                        tuple(
+                            part
+                            for segment in segments
+                            for part in string_parts(segment)
+                        )
+                    )
+                )
+            else:
+                spec = (
+                    stack.pop()
+                    if op == "FORMAT_WITH_SPEC"
+                    or (op == "FORMAT_VALUE" and instruction.arg & 4)
+                    else None
+                )
+                kind = instruction.arg & 3 if op == "FORMAT_VALUE" else 0
+                stack.append(format_value(stack.pop(), kind, spec))
+        elif op in {"LIST_EXTEND", "LIST_APPEND", "LIST_TO_TUPLE"} or (
+            op == "CALL_INTRINSIC_1" and instruction.arg == 6
+        ):
+            from pydecall.backends.sequence_regions import Expansion, ListBuilder
+
+            if op in {"LIST_TO_TUPLE", "CALL_INTRINSIC_1"}:
+                builder = stack.pop()
+                if not isinstance(builder, ListBuilder):
+                    raise DecompilationError("Tuple conversion is not a list builder")
+                stack.append(_Tuple(builder.parts()))
+            else:
+                item = stack.pop()
+                if (
+                    instruction.arg != 1
+                    or not stack
+                    or not isinstance(stack[-1], ListBuilder)
+                ):
+                    raise DecompilationError("List mutation stack shape not modeled")
+                builder = stack.pop()
+                if op == "LIST_EXTEND":
+                    constants = (
+                        item.items
+                        if isinstance(item, _Tuple) and item.constants is not None
+                        else None
+                    )
+                    item = Expansion(str(item), constants)
+                else:
+                    item = str(item)
+                stack.append(ListBuilder(builder.items + (item,), builder.separator))
+        elif op == "UNPACK_SEQUENCE":
+            from pydecall.backends.loop_bindings import loop_binding
+
+            if len(stack) != 1:
+                raise DecompilationError("Unpack assignment stack prefix not modeled")
+            instructions, index, target_name = loop_binding(
+                instructions, index - 1, end
+            )
+            lines.append(f"{target_name} = {stack.pop()}")
+        elif op == "BUILD_SLICE":
+            if instruction.arg not in {2, 3}:
+                raise DecompilationError("Invalid slice operand count")
+            stack.append(
+                _Slice(tuple(str(stack.pop()) for _ in range(instruction.arg))[::-1])
+            )
+        elif op == "BINARY_SLICE":
+            stop, start, container = stack.pop(), stack.pop(), stack.pop()
+            stack.append(f"{container}[{start}:{stop}]")
+        elif op == "STORE_SLICE":
+            stop, start, container, expression = (
+                stack.pop(),
+                stack.pop(),
+                stack.pop(),
+                stack.pop(),
+            )
+            lines.append(f"{container}[{start}:{stop}] = {expression}")
+        elif op == "YIELD_VALUE":
+            if instruction.arg not in {0, 1, 2} or not stack:
+                raise DecompilationError("Generator yield operand shape differs")
+            stack.append(f"(yield {stack.pop()})")
+        elif op == "STORE_SUBSCR":
+            key, container, expression = stack.pop(), stack.pop(), stack.pop()
+            lines.append(f"{container}[{key}] = {expression}")
+        elif op == "BINARY_SUBSCR":
+            key, container = stack.pop(), stack.pop()
+            stack.append(f"{container}[{key}]")
+        elif op == "BINARY_OP":
+            right, left = stack.pop(), stack.pop()
+            operator = instruction.argrepr
+            if operator == "[]":
+                stack.append(f"{left}[{right}]")
+            elif operator.endswith("="):
+                stack.append(_Augment(left, operator, right))
+            else:
+                stack.append(f"({left} {operator} {right})")
+        elif op in {"COMPARE_OP", "IS_OP", "CONTAINS_OP"}:
+            right, left = stack.pop(), stack.pop()
+            if op == "COMPARE_OP":
+                operator = instruction.argrepr
+                if operator.startswith("bool(") and operator.endswith(")"):
+                    operator = operator[5:-1]
+            elif op == "IS_OP":
+                operator = "is not" if instruction.arg else "is"
+            else:
+                operator = "not in" if instruction.arg else "in"
+            stack.append(f"({left} {operator} {right})")
+        elif op in {"UNARY_NOT", "UNARY_NEGATIVE", "UNARY_INVERT"}:
+            operator = {
+                "UNARY_NOT": "not ",
+                "UNARY_NEGATIVE": "-",
+                "UNARY_INVERT": "~",
+            }[op]
+            stack.append(f"({operator}{stack.pop()})")
+        elif op in {
+            "POP_JUMP_IF_FALSE",
+            "POP_JUMP_IF_TRUE",
+            "POP_JUMP_IF_NONE",
+            "POP_JUMP_IF_NOT_NONE",
+        }:
+            condition = stack.pop()
+            target = offsets.get(instruction.jump_target)
+            if (
+                not stack
+                and op
+                in {
+                    "POP_JUMP_IF_TRUE",
+                    "POP_JUMP_IF_FALSE",
+                    "POP_JUMP_IF_NOT_NONE",
+                    "POP_JUMP_IF_NONE",
+                }
+                and target is not None
+                and index < target <= end
+            ):
+                from pydecall.backends.assertion_regions import assertion_message
+
+                message = assertion_message(
+                    instructions,
+                    index,
+                    target,
+                    lambda begin, finish, items=instructions: _render(
+                        items,
+                        offsets,
+                        begin,
+                        finish,
+                        module=module,
+                        private_class=private_class,
+                        expression_only=True,
+                    )[0],
+                )
+                if message is not None:
+                    if op == "POP_JUMP_IF_FALSE":
+                        condition = f"not ({condition})"
+                    elif op == "POP_JUMP_IF_NOT_NONE":
+                        condition = f"({condition}) is not None"
+                    elif op == "POP_JUMP_IF_NONE":
+                        condition = f"({condition}) is None"
+                    lines.append(f"assert {condition}{message}")
+                    index = target
+                    continue
+            if not stack and op in {
+                "POP_JUMP_IF_FALSE",
+                "POP_JUMP_IF_TRUE",
+                "POP_JUMP_IF_NONE",
+                "POP_JUMP_IF_NOT_NONE",
+            }:
+                from pydecall.backends.boolean_regions import reduce_boolean_condition
+
+                condition, instruction, index, target = reduce_boolean_condition(
+                    instructions,
+                    offsets,
+                    index,
+                    end,
+                    instruction,
+                    condition,
+                    _render,
+                    module=module,
+                )
+                op = instruction.opname
+            if stack and target is not None and index < target < end:
+                from pydecall.backends.exception_common import signature
+
+                left_end, right_end = target, end
+                while (
+                    left_end > index
+                    and right_end > target
+                    and instructions[left_end - 1].jump_target is None
+                    and instructions[right_end - 1].jump_target is None
+                    and signature(instructions[left_end - 1])
+                    == signature(instructions[right_end - 1])
+                ):
+                    left_end -= 1
+                    right_end -= 1
+                if left_end < target and instructions[end - 1].opname == "RETURN_VALUE":
+                    try:
+                        yes = _render(
+                            instructions,
+                            offsets,
+                            index,
+                            left_end,
+                            module=module,
+                            private_class=private_class,
+                            expression_only=True,
+                        )[0]
+                        no = _render(
+                            instructions,
+                            offsets,
+                            target,
+                            right_end,
+                            module=module,
+                            private_class=private_class,
+                            expression_only=True,
+                        )[0]
+                    except (DecompilationError, IndexError):
+                        pass
+                    else:
+                        test = str(condition)
+                        if op == "POP_JUMP_IF_TRUE":
+                            test = f"not ({test})"
+                        elif op == "POP_JUMP_IF_NONE":
+                            test = f"({test}) is not None"
+                        elif op == "POP_JUMP_IF_NOT_NONE":
+                            test = f"({test}) is None"
+                        stack.append(f"({yes} if {test} else {no})")
+                        index = right_end
+                        continue
+            if target is not None and index < target < end:
+                tail = instructions[target - 1]
+                join = offsets.get(tail.jump_target)
+                if (
+                    tail.opname == "JUMP_FORWARD"
+                    and join is not None
+                    and target < join <= end
+                ):
+                    try:
+                        yes = _render(
+                            instructions,
+                            offsets,
+                            index,
+                            target - 1,
+                            module=module,
+                            private_class=private_class,
+                            expression_only=True,
+                        )[0]
+                        no = _render(
+                            instructions,
+                            offsets,
+                            target,
+                            join,
+                            module=module,
+                            private_class=private_class,
+                            expression_only=True,
+                        )[0]
+                    except (DecompilationError, IndexError):
+                        pass  # A statement if/else must use the statement recognizer.
+                    else:
+                        test = str(condition)
+                        if op == "POP_JUMP_IF_TRUE":
+                            test = f"not ({test})"
+                        elif op == "POP_JUMP_IF_NONE":
+                            test = f"({test}) is not None"
+                        elif op == "POP_JUMP_IF_NOT_NONE":
+                            test = f"({test}) is None"
+                        stack.append(f"({yes} if {test} else {no})")
+                        index = join
+                        continue
+            if stack:
+                raise DecompilationError(
+                    "Conditional expression stack merge not implemented"
+                )
+            target = offsets.get(instruction.jump_target)
+            if target is None or not index <= target <= end:
+                raise DecompilationError("Backward or escaping conditional region")
+            if (
+                op == "POP_JUMP_IF_TRUE"
+                and loop_head is not None
+                and index < target < end
+                and instructions[target - 1].opname
+                in {"JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT"}
+                and instructions[target - 1].jump_target == loop_head
+                and all(
+                    item.opname in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+                    for item in instructions[index : target - 1]
+                )
+                and instructions[end - 1].opname
+                in {"JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT"}
+                and instructions[end - 1].jump_target == loop_head
+            ):
+                body = _render(
+                    instructions,
+                    offsets,
+                    target,
+                    end - 1,
+                    module=module,
+                    private_class=private_class,
+                    loop_head=loop_head,
+                    loop_breaks=loop_breaks,
+                )
+                lines.append(f"if {condition}:\n" + _block(body))
+                index = end
+                continue
+            if op == "POP_JUMP_IF_TRUE":
+                condition = f"not ({condition})"
+            elif op == "POP_JUMP_IF_NONE":
+                condition = f"({condition}) is not None"
+            elif op == "POP_JUMP_IF_NOT_NONE":
+                condition = f"({condition}) is None"
+            tail = instructions[target - 1] if target > index else None
+            if (
+                sys.version_info[:2] >= (3, 14)
+                and target + 2 == end
+                and instructions[target].opname
+                in {"LOAD_CONST", "LOAD_COMMON_CONSTANT"}
+                and instructions[target].argval is None
+                and instructions[target + 1].opname == "RETURN_VALUE"
+                and target - 2 >= index
+                and instructions[target - 2].opname
+                in {"LOAD_CONST", "LOAD_COMMON_CONSTANT"}
+                and instructions[target - 2].argval is None
+                and instructions[target - 1].opname == "RETURN_VALUE"
+            ):
+                head = instructions[expression_start].offset
+                backedges = [
+                    i
+                    for i in range(index, target - 2)
+                    if instructions[i].opname == "JUMP_BACKWARD"
+                    and instructions[i].jump_target == head
+                ]
+                if backedges:
+                    body = _render(
+                        instructions,
+                        offsets,
+                        index,
+                        target,
+                        module=module,
+                        private_class=private_class,
+                        loop_head=head,
+                        loop_breaks={target - 2: target},
+                    )
+                    lines.append(f"while {condition}:\n" + _block(body))
+                    if target - 3 >= index and instructions[target - 3].opname == "NOP":
+                        lines.append("return None")
+                    index = end
+                    continue
+            if (
+                (sys.version_info[:2] < (3, 10) or sys.version_info[:2] >= (3, 14))
+                and tail is not None
+                and tail.opname == "JUMP_BACKWARD"
+                and tail.jump_target == instructions[expression_start].offset
+            ):
+                breaks, join = while_break_regions(
+                    instructions,
+                    offsets,
+                    index,
+                    target - 1,
+                    target,
+                    end,
+                )
+                body = _render(
+                    instructions,
+                    offsets,
+                    index,
+                    target - 1,
+                    module=module,
+                    private_class=private_class,
+                    loop_head=tail.jump_target,
+                    loop_breaks=breaks,
+                )
+                lines.append(f"while {condition}:\n" + _block(body))
+                if join > target:
+                    otherwise = _render(
+                        instructions,
+                        offsets,
+                        target,
+                        join,
+                        module=module,
+                        private_class=private_class,
+                    )
+                    lines.append("else:\n" + _block(otherwise))
+                index = join
+                continue
+            if (
+                sys.version_info[:2] in {(3, 10), (3, 11)}
+                and tail is not None
+                and tail.opname
+                in {
+                    "POP_JUMP_IF_TRUE",
+                    "POP_JUMP_IF_FALSE",
+                    "POP_JUMP_IF_NONE",
+                    "POP_JUMP_IF_NOT_NONE",
+                }
+                and tail.jump_target == instructions[index].offset
+            ):
+                inverse = {
+                    "POP_JUMP_IF_FALSE": "POP_JUMP_IF_TRUE",
+                    "POP_JUMP_IF_TRUE": "POP_JUMP_IF_FALSE",
+                    "POP_JUMP_IF_NONE": "POP_JUMP_IF_NOT_NONE",
+                    "POP_JUMP_IF_NOT_NONE": "POP_JUMP_IF_NONE",
+                }
+                expression = instructions[expression_start : index - 1]
+                repeat_start = target - 1 - len(expression)
+                repeated = instructions[repeat_start : target - 1]
+                if (
+                    repeat_start < index
+                    or tail.opname != inverse[op]
+                    or [(i.opname, i.argval) for i in expression]
+                    != [(i.opname, i.argval) for i in repeated]
+                ):
+                    raise DecompilationError("Historical while condition copies differ")
+                breaks, join = while_break_regions(
+                    instructions, offsets, index, repeat_start, target, end
+                )
+                body = _render(
+                    instructions,
+                    offsets,
+                    index,
+                    repeat_start,
+                    module=module,
+                    private_class=private_class,
+                    loop_head=instructions[repeat_start].offset,
+                    loop_breaks=breaks,
+                )
+                lines.append(f"while {condition}:\n" + _block(body))
+                if join > target:
+                    other = _render(
+                        instructions,
+                        offsets,
+                        target,
+                        join,
+                        module=module,
+                        private_class=private_class,
+                    )
+                    lines.append("else:\n" + _block(other))
+                index = join
+                continue
+            loop_tail_index = target - 1
+            if (
+                tail is not None
+                and tail.opname == "RETURN_CONST"
+                and target < end
+                and target - 2 >= index
+                and instructions[target - 2].opname == "JUMP_BACKWARD"
+                and instructions[target].opname == "RETURN_CONST"
+                and instructions[target].arg == tail.arg
+            ):
+                # CPython may duplicate the implicit return at both loop exits.
+                loop_tail_index -= 1
+            loop_tail = instructions[loop_tail_index]
+            if (
+                loop_tail.opname == "JUMP_BACKWARD"
+                and loop_tail.jump_target == instructions[index].offset
+                and loop_tail_index - 1 >= index
+            ):
+                repeat_jump = instructions[loop_tail_index - 1]
+                expression = instructions[expression_start : index - 1]
+                repeat_start = loop_tail_index - 1 - len(expression)
+                repeated = instructions[repeat_start : loop_tail_index - 1]
+                if (
+                    repeat_start < index
+                    or repeat_jump.opname != op
+                    or repeat_jump.jump_target
+                    != instructions[loop_tail_index + 1].offset
+                    or [(i.opcode, i.arg) for i in expression]
+                    != [(i.opcode, i.arg) for i in repeated]
+                ):
+                    raise DecompilationError(
+                        "While-loop repeated condition is not verified"
+                    )
+                breaks, join = while_break_regions(
+                    instructions,
+                    offsets,
+                    index,
+                    repeat_start,
+                    target,
+                    end,
+                )
+                body = _render(
+                    instructions,
+                    offsets,
+                    index,
+                    repeat_start,
+                    module=module,
+                    private_class=private_class,
+                    loop_head=instructions[repeat_start].offset,
+                    loop_breaks=breaks,
+                )
+                lines.append(f"while {condition}:\n" + _block(body))
+                if join > target:
+                    otherwise = _render(
+                        instructions,
+                        offsets,
+                        target,
+                        join,
+                        module=module,
+                        private_class=private_class,
+                    )
+                    lines.append("else:\n" + _block(otherwise))
+                if (
+                    join == end - 1
+                    and join > 0
+                    and breaks
+                    and instructions[join].opname == "RETURN_CONST"
+                    and instructions[join].argval is None
+                    and instructions[join - 1].opname == "RETURN_CONST"
+                    and instructions[join - 1].argval is None
+                ):
+                    index = end
+                else:
+                    index = join
+                continue
+            tail_is_break = bool(
+                loop_breaks
+                and any(
+                    index <= marker < target and resume == target
+                    for marker, resume in loop_breaks.items()
+                )
+            )
+            if tail is not None and tail.opname == "JUMP_FORWARD" and not tail_is_break:
+                join = offsets.get(tail.jump_target)
+                if join is None or not target <= join <= end:
+                    raise DecompilationError(
+                        "Conditional join escapes the current region"
+                    )
+                positive = _render(
+                    instructions,
+                    offsets,
+                    index,
+                    target - 1,
+                    module=module,
+                    private_class=private_class,
+                    loop_head=loop_head,
+                    loop_breaks=loop_breaks,
+                )
+                negative = _render(
+                    instructions,
+                    offsets,
+                    target,
+                    join,
+                    module=module,
+                    private_class=private_class,
+                    loop_head=loop_head,
+                    loop_breaks=loop_breaks,
+                )
+                lines.append(f"if {condition}:\n" + _block(positive))
+                if negative:
+                    lines.append("else:\n" + _block(negative))
+                index = join
+            else:
+                positive = _render(
+                    instructions,
+                    offsets,
+                    index,
+                    target,
+                    module=module,
+                    private_class=private_class,
+                    loop_head=loop_head,
+                    loop_breaks=loop_breaks,
+                )
+                lines.append(f"if {condition}:\n" + _block(positive))
+                # A terminal true arm permits the remaining region to form an else.
+                # This also preserves the implicit module return in both arms.
+                if tail is not None and (
+                    tail.opname in {"RETURN_VALUE", "RETURN_CONST", "REGION_EXIT"}
+                    or (
+                        tail.opname == "JUMP_BACKWARD" and tail.jump_target == loop_head
+                    )
+                    or tail_is_break
+                ):
+                    negative = _render(
+                        instructions,
+                        offsets,
+                        target,
+                        end,
+                        module=module,
+                        private_class=private_class,
+                        loop_head=loop_head,
+                        loop_breaks=loop_breaks,
+                    )
+                    if (
+                        not module
+                        and (3, 12) <= sys.version_info[:2] < (3, 14)
+                        and tail.opname == "RETURN_VALUE"
+                        and instructions[end - 1].opname == "RETURN_VALUE"
+                        and len(positive) == len(negative) == 1
+                        and positive[0].startswith("return ")
+                        and negative[0].startswith("return ")
+                    ):
+                        # RETURN_VALUE (not RETURN_CONST) may encode a conditional
+                        # expression. Preserve that form to avoid compiler folding.
+                        lines[-1] = (
+                            f"return ({positive[0][7:]} if {condition} "
+                            f"else {negative[0][7:]})"
+                        )
+                    elif negative:
+                        lines.append("else:\n" + _block(negative))
+                    index = end
+                else:
+                    index = target
+        elif op == "MAKE_FUNCTION":
+            flags = instruction.arg or 0
+            if flags & ~15:
+                raise DecompilationError("Unknown function creation flags")
+            if sys.version_info[:2] < (3, 11):
+                qualified_name = stack.pop()
+                if not isinstance(qualified_name, str):
+                    raise DecompilationError("Function qualified name is not a literal")
+            function_code = stack.pop()
+            if not isinstance(function_code, types.CodeType):
+                raise DecompilationError("MAKE_FUNCTION requires a code object")
+            kwdefaults = ()
+            defaults = ()
+            annotations = ()
+            if flags & 8:
+                closure = stack.pop()
+                if (
+                    not isinstance(closure, _Closure)
+                    or closure.names != function_code.co_freevars
+                ):
+                    raise DecompilationError(
+                        "Closure cells do not match the function's free variables"
+                    )
+            if flags & 4:
+                annotations = _annotation_items(stack.pop(), function_code)
+            if flags & 2:
+                mapping = stack.pop()
+                if not isinstance(mapping, _Mapping):
+                    raise DecompilationError(
+                        "Keyword defaults require a reconstructed mapping"
+                    )
+                kwdefaults = mapping.items
+            if flags & 1:
+                sequence = stack.pop()
+                if not isinstance(sequence, _Tuple):
+                    raise DecompilationError(
+                        "Positional defaults require a reconstructed tuple"
+                    )
+                defaults = sequence.items
+            stack.append(
+                _Function(function_code, defaults, kwdefaults, annotations=annotations)
+            )
+        elif op == "SET_FUNCTION_ATTRIBUTE":
+            function = stack.pop()
+            attribute = stack.pop()
+            if not isinstance(function, _Function):
+                raise DecompilationError(
+                    "Function attribute requires a reconstructed function"
+                )
+            if instruction.arg == 1 and isinstance(attribute, _Tuple):
+                function = replace(function, defaults=attribute.items)
+            elif instruction.arg == 2 and isinstance(attribute, _Mapping):
+                function = replace(function, kwdefaults=attribute.items)
+            elif instruction.arg == 4:
+                function = replace(
+                    function, annotations=_annotation_items(attribute, function.code)
+                )
+            elif instruction.arg == 16:
+                function = replace(
+                    function,
+                    annotations=_deferred_annotations(attribute, function.code),
+                )
+            elif (
+                instruction.arg == 8
+                and isinstance(attribute, _Closure)
+                and attribute.names == function.code.co_freevars
+            ):
+                pass
+            else:
+                raise DecompilationError("Unsupported or mismatched function attribute")
+            stack.append(function)
+        elif op == "JUMP_BACKWARD" and instruction.jump_target == loop_head:
+            if stack:
+                raise DecompilationError(
+                    "Continue edge has an unbalanced expression stack"
+                )
+            lines.append("continue")
+        elif op in {
+            "STORE_NAME",
+            "STORE_GLOBAL",
+            "STORE_FAST",
+            "STORE_DEREF",
+            "STORE_FAST_LOAD_FAST",
+        }:
+            if op == "STORE_FAST_LOAD_FAST":
+                value, next_load = value
+            expression = stack.pop()
+            if isinstance(expression, _Augment):
+                if expression.left != value or not str(value).isidentifier():
+                    raise DecompilationError(
+                        "In-place operation lvalue does not match its store"
+                    )
+                lines.append(f"{value} {expression.operator} {expression.right}")
+            elif isinstance(expression, _Class):
+                if expression.code.co_name != value:
+                    raise DecompilationError("Class binding/name mismatch")
+                bases = (
+                    "(" + ", ".join(expression.bases) + ")" if expression.bases else ""
+                )
+                body = _translate(expression.code, module=False, class_body=True)
+                lines.append(
+                    f"class {value}{bases}:\n" + textwrap.indent(body.rstrip(), "    ")
+                )
+            elif isinstance(expression, _Function):
+                function_name = expression.code.co_name
+                if function_name == "<lambda>":
+                    lines.append(f"{value} = {expression}")
+                    if op == "STORE_FAST_LOAD_FAST":
+                        stack.append(next_load)
+                    continue
+                expected_binding = function_name
+                if (
+                    private_class
+                    and function_name.startswith("__")
+                    and not function_name.endswith("__")
+                    and private_class.lstrip("_")
+                ):
+                    expected_binding = "_" + private_class.lstrip("_") + function_name
+                if expected_binding != value:
+                    raise DecompilationError("Function binding/name mismatch")
+                parameters = _parameters(
+                    expression.code,
+                    expression.defaults,
+                    expression.kwdefaults,
+                    expression.annotations,
+                )
+                returns = dict(expression.annotations).get("return")
+                body = _translate(
+                    expression.code, module=False, lexical_class=private_class
+                )
+                lines.append(
+                    "".join(
+                        "@" + decorator + "\n" for decorator in expression.decorators
+                    )
+                    + (
+                        "async "
+                        if expression.code.co_flags & inspect.CO_COROUTINE
+                        else ""
+                    )
+                    + f"def {function_name}({parameters})"
+                    + (" -> " + returns if returns else "")
+                    + ":\n"
+                    + textwrap.indent(body.rstrip(), "    ")
+                )
+            else:
+                lines.append(f"{value} = {expression}")
+            if op == "STORE_FAST_LOAD_FAST":
+                stack.append(next_load)
+        elif op == "POP_TOP":
+            lines.append(stack.pop())
+        elif op in {"DELETE_NAME", "DELETE_GLOBAL", "DELETE_FAST", "DELETE_DEREF"}:
+            lines.append(f"del {value}")
+        elif op == "RAISE_VARARGS":
+            if instruction.arg == 0:
+                lines.append("raise")
+            elif instruction.arg == 1:
+                lines.append(f"raise {stack.pop()}")
+            elif instruction.arg == 2:
+                cause, error = stack.pop(), stack.pop()
+                lines.append(f"raise {error} from {cause}")
+            else:
+                raise DecompilationError("Invalid raise argument count")
+        elif op == "REGION_EXIT":
+            if stack:
+                raise UnbalancedStackError(
+                    "Finalizer region exit has a live expression"
+                )
+        elif op == "RETURN_CONST":
+            if not module:
+                lines.append(f"return {value!r}")
+            elif value is not None:
+                raise DecompilationError("Non-None module return")
+        elif op == "RETURN_VALUE":
+            expression = stack.pop()
+            if not module:
+                lines.append(f"return {expression}")
+            elif expression != "None":
+                raise DecompilationError("Non-None module return")
+        else:
+            raise DecompilationError(
+                f"Unsupported opcode {op} at offset {instruction.offset}"
+            )
+    if keyword_names is not None:
+        raise DecompilationError("Unconsumed keyword-call metadata")
+    if expression_only:
+        if len(stack) != 1 or lines:
+            raise DecompilationError("Expected one balanced exception-type expression")
+        return [str(stack.pop())]
+    if stack and tail_return:
+        if module or len(stack) != 1:
+            raise DecompilationError("Invalid held return value in try region")
+        value = stack.pop()
+        if value is not _RETURN_REGION:
+            lines.append(f"return {value}")
+    if stack:
+        raise UnbalancedStackError("Unbalanced bytecode stack")
+    return lines

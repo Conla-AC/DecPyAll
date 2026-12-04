@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "actual_runtime_verification": [
+    "2.7.18"
+  ],
+  "early_api_contract_simulation": {
+    "target_api": "2.0 subset",
+    "executed_on": "2.7.18",
+    "real_target_verification": false
+  },
+  "source_review": [
+    "2.0 compile/base64/CLI",
+    "2.1 CLI",
+    "2.2 CLI",
+    "2.4 base64"
+  ],
+  "protocol": {
+    "compile_arity": 3,
+    "python2_base64": "encodestring",
+    "python2_header_zero_bytes": "chr(0)",
+    "environment_flag_from": "2.2"
+  },
+  "unsupported_claims": [
+    "No real 2.0/2.1 fixture evidence",
+    "No new series coverage"
+  ]
+}

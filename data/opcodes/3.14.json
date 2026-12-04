@@ -1,0 +1,1820 @@
+{
+  "decompilation_verified": false,
+  "extended_arg_opcode": 69,
+  "implementation": "CPython",
+  "limitations": [
+    "Minor-version table only; magic-number and patch-level variants pending",
+    "Stack effects, inline caches and instruction semantics not yet normalized",
+    "Opcode enumeration is not evidence of successful decompilation"
+  ],
+  "opcodes": [
+    {
+      "has_argument": false,
+      "name": "CACHE",
+      "number": 0,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_SLICE",
+      "number": 1,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BUILD_TEMPLATE",
+      "number": 2,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_OP_INPLACE_ADD_UNICODE",
+      "number": 3,
+      "operand_kinds": [
+        "local"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "CALL_FUNCTION_EX",
+      "number": 4,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "CHECK_EG_MATCH",
+      "number": 5,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "CHECK_EXC_MATCH",
+      "number": 6,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "CLEANUP_THROW",
+      "number": 7,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "DELETE_SUBSCR",
+      "number": 8,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "END_FOR",
+      "number": 9,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "END_SEND",
+      "number": 10,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "EXIT_INIT_CHECK",
+      "number": 11,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "FORMAT_SIMPLE",
+      "number": 12,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "FORMAT_WITH_SPEC",
+      "number": 13,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "GET_AITER",
+      "number": 14,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "GET_ANEXT",
+      "number": 15,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "GET_ITER",
+      "number": 16,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "RESERVED",
+      "number": 17,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "GET_LEN",
+      "number": 18,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "GET_YIELD_FROM_ITER",
+      "number": 19,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "INTERPRETER_EXIT",
+      "number": 20,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "LOAD_BUILD_CLASS",
+      "number": 21,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "LOAD_LOCALS",
+      "number": 22,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "MAKE_FUNCTION",
+      "number": 23,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "MATCH_KEYS",
+      "number": 24,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "MATCH_MAPPING",
+      "number": 25,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "MATCH_SEQUENCE",
+      "number": 26,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "NOP",
+      "number": 27,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "NOT_TAKEN",
+      "number": 28,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "POP_EXCEPT",
+      "number": 29,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "POP_ITER",
+      "number": 30,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "POP_TOP",
+      "number": 31,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "PUSH_EXC_INFO",
+      "number": 32,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "PUSH_NULL",
+      "number": 33,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "RETURN_GENERATOR",
+      "number": 34,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "RETURN_VALUE",
+      "number": 35,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "SETUP_ANNOTATIONS",
+      "number": 36,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "STORE_SLICE",
+      "number": 37,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "STORE_SUBSCR",
+      "number": 38,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "TO_BOOL",
+      "number": 39,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "UNARY_INVERT",
+      "number": 40,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "UNARY_NEGATIVE",
+      "number": 41,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "UNARY_NOT",
+      "number": 42,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "WITH_EXCEPT_START",
+      "number": 43,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "BINARY_OP",
+      "number": 44,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "BUILD_INTERPOLATION",
+      "number": 45,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "BUILD_LIST",
+      "number": 46,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "BUILD_MAP",
+      "number": 47,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "BUILD_SET",
+      "number": 48,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "BUILD_SLICE",
+      "number": 49,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "BUILD_STRING",
+      "number": 50,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "BUILD_TUPLE",
+      "number": 51,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL",
+      "number": 52,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_INTRINSIC_1",
+      "number": 53,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_INTRINSIC_2",
+      "number": 54,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_KW",
+      "number": 55,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "COMPARE_OP",
+      "number": 56,
+      "operand_kinds": [
+        "comparison"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CONTAINS_OP",
+      "number": 57,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CONVERT_VALUE",
+      "number": 58,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "COPY",
+      "number": 59,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "COPY_FREE_VARS",
+      "number": 60,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "DELETE_ATTR",
+      "number": 61,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "DELETE_DEREF",
+      "number": 62,
+      "operand_kinds": [
+        "free"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "DELETE_FAST",
+      "number": 63,
+      "operand_kinds": [
+        "local"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "DELETE_GLOBAL",
+      "number": 64,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "DELETE_NAME",
+      "number": 65,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "DICT_MERGE",
+      "number": 66,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "DICT_UPDATE",
+      "number": 67,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "END_ASYNC_FOR",
+      "number": 68,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "EXTENDED_ARG",
+      "number": 69,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "FOR_ITER",
+      "number": 70,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "GET_AWAITABLE",
+      "number": 71,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "IMPORT_FROM",
+      "number": 72,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "IMPORT_NAME",
+      "number": 73,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "IS_OP",
+      "number": 74,
+      "operand_kinds": [
+        "comparison"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "JUMP_BACKWARD",
+      "number": 75,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "JUMP_BACKWARD_NO_INTERRUPT",
+      "number": 76,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "JUMP_FORWARD",
+      "number": 77,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LIST_APPEND",
+      "number": 78,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LIST_EXTEND",
+      "number": 79,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_ATTR",
+      "number": 80,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_COMMON_CONSTANT",
+      "number": 81,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_CONST",
+      "number": 82,
+      "operand_kinds": [
+        "constant"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_DEREF",
+      "number": 83,
+      "operand_kinds": [
+        "local"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_FAST",
+      "number": 84,
+      "operand_kinds": [
+        "local"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_FAST_AND_CLEAR",
+      "number": 85,
+      "operand_kinds": [
+        "local"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_FAST_BORROW",
+      "number": 86,
+      "operand_kinds": [
+        "local"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_FAST_BORROW_LOAD_FAST_BORROW",
+      "number": 87,
+      "operand_kinds": [
+        "local"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_FAST_CHECK",
+      "number": 88,
+      "operand_kinds": [
+        "local"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_FAST_LOAD_FAST",
+      "number": 89,
+      "operand_kinds": [
+        "local"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_FROM_DICT_OR_DEREF",
+      "number": 90,
+      "operand_kinds": [
+        "free"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_FROM_DICT_OR_GLOBALS",
+      "number": 91,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_GLOBAL",
+      "number": 92,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_NAME",
+      "number": 93,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_SMALL_INT",
+      "number": 94,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_SPECIAL",
+      "number": 95,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_SUPER_ATTR",
+      "number": 96,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "MAKE_CELL",
+      "number": 97,
+      "operand_kinds": [
+        "free"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "MAP_ADD",
+      "number": 98,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "MATCH_CLASS",
+      "number": 99,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "POP_JUMP_IF_FALSE",
+      "number": 100,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "POP_JUMP_IF_NONE",
+      "number": 101,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "POP_JUMP_IF_NOT_NONE",
+      "number": 102,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "POP_JUMP_IF_TRUE",
+      "number": 103,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "RAISE_VARARGS",
+      "number": 104,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "RERAISE",
+      "number": 105,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "SEND",
+      "number": 106,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "SET_ADD",
+      "number": 107,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "SET_FUNCTION_ATTRIBUTE",
+      "number": 108,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "SET_UPDATE",
+      "number": 109,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "STORE_ATTR",
+      "number": 110,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "STORE_DEREF",
+      "number": 111,
+      "operand_kinds": [
+        "free"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "STORE_FAST",
+      "number": 112,
+      "operand_kinds": [
+        "local"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "STORE_FAST_LOAD_FAST",
+      "number": 113,
+      "operand_kinds": [
+        "local"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "STORE_FAST_STORE_FAST",
+      "number": 114,
+      "operand_kinds": [
+        "local"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "STORE_GLOBAL",
+      "number": 115,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "STORE_NAME",
+      "number": 116,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "SWAP",
+      "number": 117,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "UNPACK_EX",
+      "number": 118,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "UNPACK_SEQUENCE",
+      "number": 119,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "YIELD_VALUE",
+      "number": 120,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "RESUME",
+      "number": 128,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_OP_ADD_FLOAT",
+      "number": 129,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_OP_ADD_INT",
+      "number": 130,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_OP_ADD_UNICODE",
+      "number": 131,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_OP_EXTEND",
+      "number": 132,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_OP_MULTIPLY_FLOAT",
+      "number": 133,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_OP_MULTIPLY_INT",
+      "number": 134,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_OP_SUBSCR_DICT",
+      "number": 135,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_OP_SUBSCR_GETITEM",
+      "number": 136,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_OP_SUBSCR_LIST_INT",
+      "number": 137,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_OP_SUBSCR_LIST_SLICE",
+      "number": 138,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_OP_SUBSCR_STR_INT",
+      "number": 139,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_OP_SUBSCR_TUPLE_INT",
+      "number": 140,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_OP_SUBTRACT_FLOAT",
+      "number": 141,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "BINARY_OP_SUBTRACT_INT",
+      "number": 142,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_ALLOC_AND_ENTER_INIT",
+      "number": 143,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_BOUND_METHOD_EXACT_ARGS",
+      "number": 144,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_BOUND_METHOD_GENERAL",
+      "number": 145,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_BUILTIN_CLASS",
+      "number": 146,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_BUILTIN_FAST",
+      "number": 147,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_BUILTIN_FAST_WITH_KEYWORDS",
+      "number": 148,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_BUILTIN_O",
+      "number": 149,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "CALL_ISINSTANCE",
+      "number": 150,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_KW_BOUND_METHOD",
+      "number": 151,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_KW_NON_PY",
+      "number": 152,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_KW_PY",
+      "number": 153,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "CALL_LEN",
+      "number": 154,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_LIST_APPEND",
+      "number": 155,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_METHOD_DESCRIPTOR_FAST",
+      "number": 156,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_METHOD_DESCRIPTOR_FAST_WITH_KEYWORDS",
+      "number": 157,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_METHOD_DESCRIPTOR_NOARGS",
+      "number": 158,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_METHOD_DESCRIPTOR_O",
+      "number": 159,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_NON_PY_GENERAL",
+      "number": 160,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_PY_EXACT_ARGS",
+      "number": 161,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_PY_GENERAL",
+      "number": 162,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_STR_1",
+      "number": 163,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_TUPLE_1",
+      "number": 164,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CALL_TYPE_1",
+      "number": 165,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "COMPARE_OP_FLOAT",
+      "number": 166,
+      "operand_kinds": [
+        "comparison"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "COMPARE_OP_INT",
+      "number": 167,
+      "operand_kinds": [
+        "comparison"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "COMPARE_OP_STR",
+      "number": 168,
+      "operand_kinds": [
+        "comparison"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CONTAINS_OP_DICT",
+      "number": 169,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "CONTAINS_OP_SET",
+      "number": 170,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "FOR_ITER_GEN",
+      "number": 171,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "FOR_ITER_LIST",
+      "number": 172,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "FOR_ITER_RANGE",
+      "number": 173,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "FOR_ITER_TUPLE",
+      "number": 174,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "JUMP_BACKWARD_JIT",
+      "number": 175,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "JUMP_BACKWARD_NO_JIT",
+      "number": 176,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_ATTR_CLASS",
+      "number": 177,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_ATTR_CLASS_WITH_METACLASS_CHECK",
+      "number": 178,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_ATTR_GETATTRIBUTE_OVERRIDDEN",
+      "number": 179,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_ATTR_INSTANCE_VALUE",
+      "number": 180,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_ATTR_METHOD_LAZY_DICT",
+      "number": 181,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_ATTR_METHOD_NO_DICT",
+      "number": 182,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_ATTR_METHOD_WITH_VALUES",
+      "number": 183,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_ATTR_MODULE",
+      "number": 184,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_ATTR_NONDESCRIPTOR_NO_DICT",
+      "number": 185,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_ATTR_NONDESCRIPTOR_WITH_VALUES",
+      "number": 186,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_ATTR_PROPERTY",
+      "number": 187,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_ATTR_SLOT",
+      "number": 188,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_ATTR_WITH_HINT",
+      "number": 189,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_GLOBAL_BUILTIN",
+      "number": 190,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_GLOBAL_MODULE",
+      "number": 191,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_SUPER_ATTR_ATTR",
+      "number": 192,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_SUPER_ATTR_METHOD",
+      "number": 193,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "RESUME_CHECK",
+      "number": 194,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "SEND_GEN",
+      "number": 195,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "STORE_ATTR_INSTANCE_VALUE",
+      "number": 196,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "STORE_ATTR_SLOT",
+      "number": 197,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "STORE_ATTR_WITH_HINT",
+      "number": 198,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "STORE_SUBSCR_DICT",
+      "number": 199,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "STORE_SUBSCR_LIST_INT",
+      "number": 200,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "TO_BOOL_ALWAYS_TRUE",
+      "number": 201,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "TO_BOOL_BOOL",
+      "number": 202,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "TO_BOOL_INT",
+      "number": 203,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "TO_BOOL_LIST",
+      "number": 204,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "TO_BOOL_NONE",
+      "number": 205,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "TO_BOOL_STR",
+      "number": 206,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "UNPACK_SEQUENCE_LIST",
+      "number": 207,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "UNPACK_SEQUENCE_TUPLE",
+      "number": 208,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "UNPACK_SEQUENCE_TWO_TUPLE",
+      "number": 209,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "INSTRUMENTED_END_FOR",
+      "number": 233,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "INSTRUMENTED_POP_ITER",
+      "number": 234,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "INSTRUMENTED_END_SEND",
+      "number": 235,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "INSTRUMENTED_FOR_ITER",
+      "number": 236,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "INSTRUMENTED_INSTRUCTION",
+      "number": 237,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "INSTRUMENTED_JUMP_FORWARD",
+      "number": 238,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "INSTRUMENTED_NOT_TAKEN",
+      "number": 239,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "INSTRUMENTED_POP_JUMP_IF_TRUE",
+      "number": 240,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "INSTRUMENTED_POP_JUMP_IF_FALSE",
+      "number": 241,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "INSTRUMENTED_POP_JUMP_IF_NONE",
+      "number": 242,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "INSTRUMENTED_POP_JUMP_IF_NOT_NONE",
+      "number": 243,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "INSTRUMENTED_RESUME",
+      "number": 244,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "INSTRUMENTED_RETURN_VALUE",
+      "number": 245,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "INSTRUMENTED_YIELD_VALUE",
+      "number": 246,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "INSTRUMENTED_END_ASYNC_FOR",
+      "number": 247,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "INSTRUMENTED_LOAD_SUPER_ATTR",
+      "number": 248,
+      "operand_kinds": [
+        "name"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "INSTRUMENTED_CALL",
+      "number": 249,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "INSTRUMENTED_CALL_KW",
+      "number": 250,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "INSTRUMENTED_CALL_FUNCTION_EX",
+      "number": 251,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "INSTRUMENTED_JUMP_BACKWARD",
+      "number": 252,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "INSTRUMENTED_LINE",
+      "number": 253,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "ENTER_EXECUTOR",
+      "number": 254,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": true,
+      "name": "TRACE_RECORD",
+      "number": 255,
+      "operand_kinds": [],
+      "pseudo": false
+    },
+    {
+      "has_argument": false,
+      "name": "ANNOTATIONS_PLACEHOLDER",
+      "number": 256,
+      "operand_kinds": [],
+      "pseudo": true
+    },
+    {
+      "has_argument": true,
+      "name": "JUMP",
+      "number": 257,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": true
+    },
+    {
+      "has_argument": true,
+      "name": "JUMP_IF_FALSE",
+      "number": 258,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": true
+    },
+    {
+      "has_argument": true,
+      "name": "JUMP_IF_TRUE",
+      "number": 259,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": true
+    },
+    {
+      "has_argument": true,
+      "name": "JUMP_NO_INTERRUPT",
+      "number": 260,
+      "operand_kinds": [
+        "relative_jump"
+      ],
+      "pseudo": true
+    },
+    {
+      "has_argument": true,
+      "name": "LOAD_CLOSURE",
+      "number": 261,
+      "operand_kinds": [
+        "local"
+      ],
+      "pseudo": true
+    },
+    {
+      "has_argument": false,
+      "name": "POP_BLOCK",
+      "number": 262,
+      "operand_kinds": [],
+      "pseudo": true
+    },
+    {
+      "has_argument": true,
+      "name": "SETUP_CLEANUP",
+      "number": 263,
+      "operand_kinds": [],
+      "pseudo": true
+    },
+    {
+      "has_argument": true,
+      "name": "SETUP_FINALLY",
+      "number": 264,
+      "operand_kinds": [],
+      "pseudo": true
+    },
+    {
+      "has_argument": true,
+      "name": "SETUP_WITH",
+      "number": 265,
+      "operand_kinds": [],
+      "pseudo": true
+    },
+    {
+      "has_argument": true,
+      "name": "STORE_FAST_MAYBE_NULL",
+      "number": 266,
+      "operand_kinds": [],
+      "pseudo": true
+    }
+  ],
+  "provider": "xdis 6.3.1",
+  "python": "3.14",
+  "status": "enumerated_unverified",
+  "version_scope": {
+    "kind": "minor_baseline",
+    "magic_variant_coverage": "unverified",
+    "patch_coverage": "unverified"
+  },
+  "wordcode": true
+}

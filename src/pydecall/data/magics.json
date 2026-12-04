@@ -1,0 +1,2316 @@
+{
+  "schema": 1,
+  "provider": "xdis 6.3.1; bundled CPython runtime snapshots",
+  "patch_identity_inferable": false,
+  "magics": {
+    "020d0d0a": {
+      "versions": [
+        [
+          3,
+          5
+        ]
+      ],
+      "labels": [
+        "3.5b1"
+      ]
+    },
+    "02999900": {
+      "versions": [
+        [
+          1,
+          0
+        ]
+      ],
+      "labels": [
+        "1.0"
+      ]
+    },
+    "03999900": {
+      "versions": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "labels": [
+        "1.1",
+        "1.2"
+      ],
+      "note": "Both official v1.1 and v1.2 use MAGIC 0x999903; the minor version is ambiguous."
+    },
+    "03f30d0a": {
+      "versions": [
+        [
+          2,
+          7
+        ]
+      ],
+      "labels": [
+        "2.7"
+      ]
+    },
+    "04170d0a": {
+      "versions": [
+        [
+          1,
+          4
+        ]
+      ],
+      "labels": [
+        "1.4"
+      ]
+    },
+    "0c0d0d0a": {
+      "versions": [
+        [
+          3,
+          5
+        ]
+      ],
+      "labels": [
+        "3.5b2"
+      ]
+    },
+    "100e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a1a"
+      ]
+    },
+    "110e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a1b"
+      ]
+    },
+    "120e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a1c"
+      ]
+    },
+    "130e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a1d"
+      ]
+    },
+    "140e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a1e"
+      ]
+    },
+    "150e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a1f"
+      ]
+    },
+    "160d0d0a": {
+      "versions": [
+        [
+          3,
+          5
+        ]
+      ],
+      "labels": [
+        "3.5"
+      ]
+    },
+    "160e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a1g"
+      ]
+    },
+    "170d0d0a": {
+      "versions": [
+        [
+          3,
+          5
+        ]
+      ],
+      "labels": [
+        "3.5.2"
+      ]
+    },
+    "170e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a1h"
+      ]
+    },
+    "180e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a2"
+      ]
+    },
+    "1a0e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a4a"
+      ]
+    },
+    "1b0e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a4b"
+      ]
+    },
+    "1d0e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a4c"
+      ]
+    },
+    "1e0e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a4d"
+      ]
+    },
+    "1f0e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a5a"
+      ]
+    },
+    "200d0d0a": {
+      "versions": [
+        [
+          3,
+          6
+        ]
+      ],
+      "labels": [
+        "3.6a0"
+      ]
+    },
+    "200e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a5a"
+      ]
+    },
+    "210e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a6a"
+      ]
+    },
+    "220e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a6b"
+      ]
+    },
+    "230e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a6c"
+      ]
+    },
+    "240e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a7a"
+      ]
+    },
+    "250e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a7b"
+      ]
+    },
+    "260e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a7c"
+      ]
+    },
+    "270c0d0a": {
+      "versions": [
+        [
+          3,
+          0
+        ]
+      ],
+      "labels": [
+        "3.0a4"
+      ]
+    },
+    "270e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14a7d"
+      ]
+    },
+    "280e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14b1"
+      ]
+    },
+    "290e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14b3"
+      ]
+    },
+    "2a0d0d0a": {
+      "versions": [
+        [
+          3,
+          6
+        ]
+      ],
+      "labels": [
+        "3.6a1"
+      ]
+    },
+    "2a0e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14rc2"
+      ]
+    },
+    "2aeb0d0a": {
+      "versions": [
+        [
+          2,
+          1
+        ]
+      ],
+      "labels": [
+        "2.1"
+      ]
+    },
+    "2b0e0d0a": {
+      "versions": [
+        [
+          3,
+          14
+        ]
+      ],
+      "labels": [
+        "3.14rc3",
+        "3.14.10"
+      ]
+    },
+    "2d0d0d0a": {
+      "versions": [
+        [
+          3,
+          6
+        ]
+      ],
+      "labels": [
+        "3.6b1"
+      ]
+    },
+    "2ded0d0a": {
+      "versions": [
+        [
+          2,
+          2
+        ]
+      ],
+      "labels": [
+        "2.2"
+      ]
+    },
+    "30000d0a": {
+      "versions": [
+        [
+          3,
+          2
+        ]
+      ],
+      "labels": [
+        "3.2a2"
+      ]
+    },
+    "320d0d0a": {
+      "versions": [
+        [
+          3,
+          6
+        ]
+      ],
+      "labels": [
+        "3.6b2"
+      ]
+    },
+    "330d0d0a": {
+      "versions": [
+        [
+          3,
+          6
+        ]
+      ],
+      "labels": [
+        "3.6rc1"
+      ]
+    },
+    "3b0c0d0a": {
+      "versions": [
+        [
+          3,
+          0
+        ]
+      ],
+      "labels": [
+        "3.0a5"
+      ]
+    },
+    "3bf20d0a": {
+      "versions": [
+        [
+          2,
+          3
+        ]
+      ],
+      "labels": [
+        "2.3a0"
+      ]
+    },
+    "3e0d0d0a": {
+      "versions": [
+        [
+          3,
+          7
+        ]
+      ],
+      "labels": [
+        "3.7.0alpha0"
+      ]
+    },
+    "3f0d0d0a": {
+      "versions": [
+        [
+          3,
+          7
+        ]
+      ],
+      "labels": [
+        "3.7.0alpha3"
+      ]
+    },
+    "400d0d0a": {
+      "versions": [
+        [
+          3,
+          7
+        ]
+      ],
+      "labels": [
+        "3.7.0beta2"
+      ]
+    },
+    "410d0d0a": {
+      "versions": [
+        [
+          3,
+          7
+        ]
+      ],
+      "labels": [
+        "3.7.0beta3"
+      ]
+    },
+    "420d0d0a": {
+      "versions": [
+        [
+          3,
+          7
+        ]
+      ],
+      "labels": [
+        "3.7.0"
+      ]
+    },
+    "420e0d0a": {
+      "versions": [
+        [
+          3,
+          15
+        ]
+      ],
+      "labels": [
+        "3.15a0"
+      ]
+    },
+    "430e0d0a": {
+      "versions": [
+        [
+          3,
+          15
+        ]
+      ],
+      "labels": [
+        "3.15a1a"
+      ]
+    },
+    "440e0d0a": {
+      "versions": [
+        [
+          3,
+          15
+        ]
+      ],
+      "labels": [
+        "3.15a1b"
+      ]
+    },
+    "450c0d0a": {
+      "versions": [
+        [
+          3,
+          1
+        ]
+      ],
+      "labels": [
+        "3.1a0"
+      ]
+    },
+    "450e0d0a": {
+      "versions": [
+        [
+          3,
+          15
+        ]
+      ],
+      "labels": [
+        "3.15a1c"
+      ]
+    },
+    "45f20d0a": {
+      "versions": [
+        [
+          2,
+          3
+        ]
+      ],
+      "labels": [
+        "2.3a0"
+      ]
+    },
+    "470e0d0a": {
+      "versions": [
+        [
+          3,
+          15
+        ]
+      ],
+      "labels": [
+        "3.15.0a1"
+      ]
+    },
+    "480d0d0a": {
+      "versions": [
+        [
+          3,
+          8
+        ]
+      ],
+      "labels": [
+        "3.8.0a1"
+      ]
+    },
+    "480e0d0a": {
+      "versions": [
+        [
+          3,
+          15
+        ]
+      ],
+      "labels": [
+        "3.15.0a2"
+      ]
+    },
+    "490e0d0a": {
+      "versions": [
+        [
+          3,
+          15
+        ]
+      ],
+      "labels": [
+        "3.15.0a3"
+      ]
+    },
+    "4a0e0d0a": {
+      "versions": [
+        [
+          3,
+          15
+        ]
+      ],
+      "labels": [
+        "3.15.0a4"
+      ]
+    },
+    "4b0e0d0a": {
+      "versions": [
+        [
+          3,
+          15
+        ]
+      ],
+      "labels": [
+        "3.15.0a5"
+      ]
+    },
+    "4c0e0d0a": {
+      "versions": [
+        [
+          3,
+          15
+        ]
+      ],
+      "labels": [
+        "3.15.0a6"
+      ]
+    },
+    "4d0e0d0a": {
+      "versions": [
+        [
+          3,
+          15
+        ]
+      ],
+      "labels": [
+        "3.15.0a7"
+      ]
+    },
+    "520e0d0a": {
+      "versions": [
+        [
+          3,
+          15
+        ]
+      ],
+      "labels": [
+        "3.15",
+        "3.15.2"
+      ]
+    },
+    "540d0d0a": {
+      "versions": [
+        [
+          3,
+          8
+        ]
+      ],
+      "labels": [
+        "3.8.0beta2"
+      ]
+    },
+    "580c0d0a": {
+      "versions": [
+        [
+          3,
+          2
+        ]
+      ],
+      "labels": [
+        "3.2a0"
+      ]
+    },
+    "59f20d0a": {
+      "versions": [
+        [
+          2,
+          4
+        ]
+      ],
+      "labels": [
+        "2.4a0"
+      ]
+    },
+    "5c0d0d0a": {
+      "versions": [
+        [
+          3,
+          9
+        ]
+      ],
+      "labels": [
+        "3.9.0a0"
+      ]
+    },
+    "5d0d0d0a": {
+      "versions": [
+        [
+          3,
+          9
+        ]
+      ],
+      "labels": [
+        "3.9.0a0"
+      ]
+    },
+    "5e0d0d0a": {
+      "versions": [
+        [
+          3,
+          9
+        ]
+      ],
+      "labels": [
+        "3.9.0alpha1"
+      ]
+    },
+    "5f0d0d0a": {
+      "versions": [
+        [
+          3,
+          9
+        ]
+      ],
+      "labels": [
+        "3.9.0a0"
+      ]
+    },
+    "600d0d0a": {
+      "versions": [
+        [
+          3,
+          9
+        ]
+      ],
+      "labels": [
+        "3.9.0a2"
+      ]
+    },
+    "610d0d0a": {
+      "versions": [
+        [
+          3,
+          9
+        ]
+      ],
+      "labels": [
+        "3.9.0beta5"
+      ]
+    },
+    "620c0d0a": {
+      "versions": [
+        [
+          3,
+          2
+        ]
+      ],
+      "labels": [
+        "3.2a1"
+      ]
+    },
+    "63f20d0a": {
+      "versions": [
+        [
+          2,
+          4
+        ]
+      ],
+      "labels": [
+        "2.4a3"
+      ]
+    },
+    "660d0d0a": {
+      "versions": [
+        [
+          3,
+          10
+        ]
+      ],
+      "labels": [
+        "3.10a1"
+      ]
+    },
+    "670d0d0a": {
+      "versions": [
+        [
+          3,
+          10
+        ]
+      ],
+      "labels": [
+        "3.10a1"
+      ]
+    },
+    "680d0d0a": {
+      "versions": [
+        [
+          3,
+          10
+        ]
+      ],
+      "labels": [
+        "3.10a2"
+      ]
+    },
+    "690d0d0a": {
+      "versions": [
+        [
+          3,
+          10
+        ]
+      ],
+      "labels": [
+        "3.10a2"
+      ]
+    },
+    "6a0d0d0a": {
+      "versions": [
+        [
+          3,
+          10
+        ]
+      ],
+      "labels": [
+        "3.10a6"
+      ]
+    },
+    "6b0d0d0a": {
+      "versions": [
+        [
+          3,
+          10
+        ]
+      ],
+      "labels": [
+        "3.10a7"
+      ]
+    },
+    "6c0c0d0a": {
+      "versions": [
+        [
+          3,
+          2
+        ]
+      ],
+      "labels": [
+        "3.2a2"
+      ]
+    },
+    "6c0d0d0a": {
+      "versions": [
+        [
+          3,
+          10
+        ]
+      ],
+      "labels": [
+        "3.10b1a"
+      ]
+    },
+    "6d0d0d0a": {
+      "versions": [
+        [
+          3,
+          10
+        ]
+      ],
+      "labels": [
+        "3.10b1b"
+      ]
+    },
+    "6df20d0a": {
+      "versions": [
+        [
+          2,
+          4
+        ]
+      ],
+      "labels": [
+        "2.4b1"
+      ]
+    },
+    "6e0d0d0a": {
+      "versions": [
+        [
+          3,
+          10
+        ]
+      ],
+      "labels": [
+        "3.10b1c"
+      ]
+    },
+    "760c0d0a": {
+      "versions": [
+        [
+          3,
+          3
+        ]
+      ],
+      "labels": [
+        "3.3a0"
+      ]
+    },
+    "77f20d0a": {
+      "versions": [
+        [
+          2,
+          5
+        ]
+      ],
+      "labels": [
+        "2.5a0"
+      ]
+    },
+    "7a0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a1a"
+      ]
+    },
+    "7b0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a1b"
+      ]
+    },
+    "7c0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a1c"
+      ]
+    },
+    "7d0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a1d"
+      ]
+    },
+    "7e0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a1e"
+      ]
+    },
+    "7f0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a1f"
+      ]
+    },
+    "800d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a1g"
+      ]
+    },
+    "810d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a1h"
+      ]
+    },
+    "81f20d0a": {
+      "versions": [
+        [
+          2,
+          5
+        ]
+      ],
+      "labels": [
+        "2.5a0"
+      ]
+    },
+    "820d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a1i"
+      ]
+    },
+    "830d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a1j"
+      ]
+    },
+    "840d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a1k"
+      ]
+    },
+    "850d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a1l"
+      ]
+    },
+    "860d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a2"
+      ]
+    },
+    "870d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a3a"
+      ]
+    },
+    "87c60d0a": {
+      "versions": [
+        [
+          2,
+          0
+        ]
+      ],
+      "labels": [
+        "2.0"
+      ]
+    },
+    "880d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a3b"
+      ]
+    },
+    "890d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a4a"
+      ]
+    },
+    "892e0d0a": {
+      "versions": [
+        [
+          1,
+          3
+        ]
+      ],
+      "labels": [
+        "1.3"
+      ]
+    },
+    "8a0c0d0a": {
+      "versions": [
+        [
+          3,
+          3
+        ]
+      ],
+      "labels": [
+        "3.3a2"
+      ]
+    },
+    "8a0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a4c"
+      ]
+    },
+    "8b0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a4d"
+      ]
+    },
+    "8bf20d0a": {
+      "versions": [
+        [
+          2,
+          5
+        ]
+      ],
+      "labels": [
+        "2.5a0"
+      ]
+    },
+    "8c0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a4e"
+      ]
+    },
+    "8cf20d0a": {
+      "versions": [
+        [
+          2,
+          5
+        ]
+      ],
+      "labels": [
+        "2.5a0"
+      ]
+    },
+    "8d0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a4f"
+      ]
+    },
+    "8e0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a4g"
+      ]
+    },
+    "8f0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a4h"
+      ]
+    },
+    "900d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a4i"
+      ]
+    },
+    "910d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a4j"
+      ]
+    },
+    "920d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a4k"
+      ]
+    },
+    "930d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a5a"
+      ]
+    },
+    "940c0d0a": {
+      "versions": [
+        [
+          3,
+          3
+        ]
+      ],
+      "labels": [
+        "3.3a1"
+      ]
+    },
+    "940d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a5b"
+      ]
+    },
+    "950d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a5c"
+      ]
+    },
+    "95f20d0a": {
+      "versions": [
+        [
+          2,
+          5
+        ]
+      ],
+      "labels": [
+        "2.5b3"
+      ]
+    },
+    "960d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a5d"
+      ]
+    },
+    "970d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a5e"
+      ]
+    },
+    "980d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a5e"
+      ]
+    },
+    "990d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a5f"
+      ]
+    },
+    "994e0d0a": {
+      "versions": [
+        [
+          1,
+          5
+        ]
+      ],
+      "labels": [
+        "1.5"
+      ]
+    },
+    "9a0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a5g"
+      ]
+    },
+    "9b0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a5h"
+      ]
+    },
+    "9c0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a5i"
+      ]
+    },
+    "9d0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a5j"
+      ]
+    },
+    "9e0c0d0a": {
+      "versions": [
+        [
+          3,
+          3
+        ]
+      ],
+      "labels": [
+        "3.3a4"
+      ]
+    },
+    "9e0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a6a"
+      ]
+    },
+    "9f0d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a6b"
+      ]
+    },
+    "9ff20d0a": {
+      "versions": [
+        [
+          2,
+          5
+        ]
+      ],
+      "labels": [
+        "2.5b3"
+      ]
+    },
+    "a00d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a6c"
+      ]
+    },
+    "a10d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a6d"
+      ]
+    },
+    "a20d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a6d"
+      ]
+    },
+    "a30d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a7a"
+      ]
+    },
+    "a40d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a7b"
+      ]
+    },
+    "a50d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a7c"
+      ]
+    },
+    "a60d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a7d"
+      ]
+    },
+    "a70d0d0a": {
+      "versions": [
+        [
+          3,
+          11
+        ]
+      ],
+      "labels": [
+        "3.11a7e"
+      ]
+    },
+    "ac0d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a1a"
+      ]
+    },
+    "ad0d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a1b"
+      ]
+    },
+    "ae0d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a1c"
+      ]
+    },
+    "af0d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a1d"
+      ]
+    },
+    "b00d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a1e"
+      ]
+    },
+    "b10d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a1f"
+      ]
+    },
+    "b20c0d0a": {
+      "versions": [
+        [
+          3,
+          4
+        ]
+      ],
+      "labels": [
+        "3.4a1"
+      ]
+    },
+    "b20d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a1g"
+      ]
+    },
+    "b30d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a1h"
+      ]
+    },
+    "b40d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a1i"
+      ]
+    },
+    "b50d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a1j"
+      ]
+    },
+    "b60d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a2a"
+      ]
+    },
+    "b70d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a2b"
+      ]
+    },
+    "b80b0d0a": {
+      "versions": [
+        [
+          3,
+          0
+        ]
+      ],
+      "labels": [
+        "3.000"
+      ]
+    },
+    "b80d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a2c"
+      ]
+    },
+    "b90d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a4a"
+      ]
+    },
+    "ba0d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a4b"
+      ]
+    },
+    "bc0d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a5b"
+      ]
+    },
+    "bd0d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a5c"
+      ]
+    },
+    "be0d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a6a"
+      ]
+    },
+    "bf0d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a6b"
+      ]
+    },
+    "c00d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a6c"
+      ]
+    },
+    "c10d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a7a"
+      ]
+    },
+    "c20d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a7b"
+      ]
+    },
+    "c30d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a7c"
+      ]
+    },
+    "c40d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12a7d"
+      ]
+    },
+    "c50d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12b1a"
+      ]
+    },
+    "c60d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12b1b"
+      ]
+    },
+    "c70d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12b1c"
+      ]
+    },
+    "c7f20d0a": {
+      "versions": [
+        [
+          2,
+          6
+        ]
+      ],
+      "labels": [
+        "2.6a0"
+      ]
+    },
+    "c80d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12b1d"
+      ]
+    },
+    "c90d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12b1e"
+      ]
+    },
+    "ca0d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12b1f"
+      ]
+    },
+    "cb0d0d0a": {
+      "versions": [
+        [
+          3,
+          12
+        ]
+      ],
+      "labels": [
+        "3.12.0rc2",
+        "3.12.10"
+      ]
+    },
+    "d1f20d0a": {
+      "versions": [
+        [
+          2,
+          6
+        ]
+      ],
+      "labels": [
+        "2.6a1"
+      ]
+    },
+    "da0c0d0a": {
+      "versions": [
+        [
+          3,
+          4
+        ]
+      ],
+      "labels": [
+        "3.4a4"
+      ]
+    },
+    "dbf20d0a": {
+      "versions": [
+        [
+          2,
+          7
+        ]
+      ],
+      "labels": [
+        "2.7a0"
+      ]
+    },
+    "de0d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1a"
+      ]
+    },
+    "df0d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1b"
+      ]
+    },
+    "e00d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1c"
+      ]
+    },
+    "e10d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1d"
+      ]
+    },
+    "e20d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1e"
+      ]
+    },
+    "e30d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1f"
+      ]
+    },
+    "e40d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1g"
+      ]
+    },
+    "e50d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1h"
+      ]
+    },
+    "e60d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1i"
+      ]
+    },
+    "e70d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1j"
+      ]
+    },
+    "e80d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1k"
+      ]
+    },
+    "e90d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1l"
+      ]
+    },
+    "ea0d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1m"
+      ]
+    },
+    "eb0d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1n"
+      ]
+    },
+    "ec0d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1o"
+      ]
+    },
+    "ed0d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1p"
+      ]
+    },
+    "ee0c0d0a": {
+      "versions": [
+        [
+          3,
+          4
+        ]
+      ],
+      "labels": [
+        "3.4rc2"
+      ]
+    },
+    "ee0d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1q"
+      ]
+    },
+    "ef0d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1e"
+      ]
+    },
+    "f00d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a1s"
+      ]
+    },
+    "f10d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a5"
+      ]
+    },
+    "f20d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13a6"
+      ]
+    },
+    "f3030d0a": {
+      "versions": [
+        [
+          2,
+          7
+        ]
+      ],
+      "labels": [
+        "2.7.1b3Jython"
+      ]
+    },
+    "f30d0d0a": {
+      "versions": [
+        [
+          3,
+          13
+        ]
+      ],
+      "labels": [
+        "3.13.0rc3",
+        "3.13.2"
+      ]
+    },
+    "f80c0d0a": {
+      "versions": [
+        [
+          3,
+          5
+        ]
+      ],
+      "labels": [
+        "3.5a0"
+      ]
+    },
+    "fcc40d0a": {
+      "versions": [
+        [
+          1,
+          6
+        ]
+      ],
+      "labels": [
+        "1.6"
+      ]
+    }
+  }
+}
