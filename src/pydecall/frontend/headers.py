@@ -40,7 +40,7 @@ def inspect_header(data: bytes) -> PycHeader:
     magic = data[:4].hex()
     record = _magics().get(magic)
     if record is None:
-        raise DecompilationError(f"Unknown CPython PYC magic: {magic}")
+        raise DecompilationError(f"Foreign or unknown CPython PYC magic: {magic}")
     versions = tuple(tuple(v) for v in record["versions"])
     sizes = {16 if v >= (3, 7) else 12 if v >= (3, 3) else 8 for v in versions}
     if len(sizes) != 1:
@@ -70,8 +70,8 @@ def compatibility():
     for major, maximum in ((1, 6), (2, 7), (3, 15)):
         for minor in range(maximum + 1):
             version = (major, minor)
-            route = "legacy" if version <= (3, 8) else "planned"
-            if (3, 9) <= version <= (3, 15):
+            route = "legacy" if version < (3, 8) else "planned"
+            if (3, 8) <= version <= (3, 15):
                 route = "native-worker"
             records.append(
                 {

@@ -32,7 +32,19 @@ def decompile(path: Path, *, workers=None) -> Result:
     if len(magic) == 4 and magic != importlib.util.MAGIC_NUMBER:
         from pydecall.backends.modern import decompile_with_worker
 
-        worker = decompile_with_worker(path, pool=workers)
+        try:
+            worker = decompile_with_worker(path, pool=workers)
+        except DecompilationError:
+            from pydecall.frontend.headers import inspect_pyc
+
+            if inspect_pyc(path).versions != ((3, 8),):
+                raise
+            # 3.8 has two independently verified routes; neither publishes an
+            # unchecked candidate when the other rejects a control-flow shape.
+            from pydecall.backends.legacy import decompile_legacy
+
+            source = decompile_legacy(path)
+            return Result(source, "uncompyle6", True, perf_counter() - started)
         if worker is not None:
             return Result(
                 worker.source,

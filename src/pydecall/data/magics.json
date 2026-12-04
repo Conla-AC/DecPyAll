@@ -2311,6 +2311,54 @@
       "labels": [
         "1.6"
       ]
+    },
+    "550d0d0a": {
+      "versions": [
+        [
+          3,
+          8
+        ]
+      ],
+      "labels": [
+        "3.8.20"
+      ],
+      "provenance": "Observed from an official CPython interpreter; exact fixture compiler identity is recorded separately."
+    },
+    "6f0d0d0a": {
+      "versions": [
+        [
+          3,
+          10
+        ]
+      ],
+      "labels": [
+        "3.10.22"
+      ],
+      "provenance": "Observed from an official CPython interpreter; exact fixture compiler identity is recorded separately."
+    },
+    "b3f20d0a": {
+      "versions": [
+        [
+          2,
+          5
+        ]
+      ],
+      "labels": [
+        "2.5.6"
+      ],
+      "provenance": "Observed from an official CPython interpreter; exact fixture compiler identity is recorded separately."
+    },
+    "4f0c0d0a": {
+      "versions": [
+        [
+          3,
+          1
+        ]
+      ],
+      "labels": [
+        "3.1.5"
+      ],
+      "provenance": "Observed from an official CPython interpreter; exact fixture compiler identity is recorded separately."
     }
   }
 }
