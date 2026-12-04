@@ -5,6 +5,7 @@ import __future__
 
 import ast
 import inspect
+import keyword
 import sys
 import textwrap
 import types
@@ -30,6 +31,7 @@ _RETURN_REGION = object()
 class _Class:
     code: types.CodeType
     bases: tuple[str, ...]
+    keywords: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +217,16 @@ def _deferred_annotations(function, target):
 @dataclass(frozen=True, slots=True)
 class _KeywordExpansion:
     sources: tuple[str, ...]
+    prefix: tuple[tuple[str, str], ...] = ()
+
+    @classmethod
+    def from_mapping(cls, mapping):
+        if any(
+            type(name) is not str or not name.isidentifier() or keyword.iskeyword(name)
+            for name, _ in mapping.items
+        ):
+            raise DecompilationError("Invalid explicit keyword prefix")
+        return cls((), mapping.items)
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,6 +322,10 @@ def _translate(
 
     instructions = annotate_integer_origins(code, instructions)
     entries = decoded.exception_entries
+    if entries and sys.version_info[:3] == (3, 15, 0):
+        from pydecall.backends.exception_common import coalesce_not_taken_gaps
+
+        entries = coalesce_not_taken_gaps(instructions, entries)
     if code.co_flags & inspect.CO_GENERATOR:
         from pydecall.backends.generator_regions import prepare_generator
 
@@ -536,7 +552,30 @@ def _render(
                 instructions, index - 1, end, level, fromlist
             )
             lines.append(statement)
-        elif op == "SWAP":
+        elif op in {"SWAP", "ROT_TWO"} or (
+            op == "COPY"
+            and instruction.arg == 1
+            and index < end
+            and instructions[index].opname == "ROT_THREE"
+        ):
+            # A for-body is rendered without its live iterator. CPython removes
+            # that iterator beneath a returned value with SWAP/POP_TOP.
+            owner = offsets.get(loop_head) if loop_head is not None else None
+            width = 3 if sys.version_info[:2] >= (3, 15) else 2
+            if (
+                (instruction.arg == width if op == "SWAP" else op == "ROT_TWO")
+                and len(stack) == 1
+                and owner is not None
+                and instructions[owner].opname == "FOR_ITER"
+                and index + width - 1 < end
+                and all(
+                    i.opname == "POP_TOP"
+                    for i in instructions[index : index + width - 1]
+                )
+                and instructions[index + width - 1].opname == "RETURN_VALUE"
+            ):
+                index += width - 1
+                continue
             from pydecall.backends.comparison_regions import chained_statement
 
             if len(stack) < 2:
@@ -759,6 +798,25 @@ def _render(
                 from pydecall.backends.sequence_regions import ListBuilder
 
                 stack.append(ListBuilder(items, separator))
+        elif op == "BUILD_SET_UNPACK":
+            if type(instruction.arg) is not int or not 1 <= instruction.arg <= len(
+                stack
+            ):
+                raise DecompilationError("Invalid historical set expansion count")
+            pieces = [stack.pop() for _ in range(instruction.arg)][::-1]
+            stack.append(
+                _Set(
+                    tuple(
+                        part
+                        for piece in pieces
+                        for part in (
+                            piece.items
+                            if isinstance(piece, _Set)
+                            else ("*" + str(piece),)
+                        )
+                    )
+                )
+            )
         elif op == "BUILD_CONST_KEY_MAP":
             keys = stack.pop()
             if (
@@ -933,29 +991,50 @@ def _render(
             arguments = stack.pop()
             if sys.version_info[:2] >= (3, 13):
                 sentinel, function = stack.pop(), stack.pop()
+            elif sys.version_info[:2] < (3, 11):
+                function, sentinel = stack.pop(), None
             else:
                 function, sentinel = stack.pop(), stack.pop()
             if sentinel is not None or function is _BUILD_CLASS:
                 raise DecompilationError("Implicit star-call binding not modeled")
             if keywords is not None and not isinstance(keywords, _KeywordExpansion):
-                raise DecompilationError("Unmodeled star keyword expansion")
+                if isinstance(keywords, _Mapping):
+                    keywords = _KeywordExpansion.from_mapping(keywords)
+                elif sys.version_info[:2] < (3, 9):
+                    keywords = _KeywordExpansion((str(keywords),))
+                else:
+                    raise DecompilationError("Unmodeled star keyword expansion")
             suffix = (
-                "".join(", **" + source for source in keywords.sources)
+                "".join(", " + name + "=" + source for name, source in keywords.prefix)
+                + "".join(", **" + source for source in keywords.sources)
                 if keywords is not None
                 else ""
             )
             stack.append(f"{function}(*{arguments}{suffix})")
+        elif op == "BUILD_MAP_UNPACK_WITH_CALL":
+            if sys.version_info[:2] >= (3, 9) or not 1 <= instruction.arg <= len(stack):
+                raise DecompilationError("Invalid historical call mapping count")
+            mappings = [stack.pop() for _ in range(instruction.arg)][::-1]
+            prefix = ()
+            if isinstance(mappings[0], _Mapping):
+                prefix = _KeywordExpansion.from_mapping(mappings.pop(0)).prefix
+            stack.append(_KeywordExpansion(tuple(str(x) for x in mappings), prefix))
         elif op == "DICT_MERGE":
             update, mapping = stack.pop(), stack.pop()
             if instruction.arg != 1:
                 raise DecompilationError("Unsupported keyword merge depth")
             if isinstance(mapping, _Mapping) and not mapping.items:
                 sources = ()
+                prefix = ()
             elif isinstance(mapping, _KeywordExpansion):
                 sources = mapping.sources
+                prefix = mapping.prefix
+            elif isinstance(mapping, _Mapping):
+                prefix = _KeywordExpansion.from_mapping(mapping).prefix
+                sources = ()
             else:
                 raise DecompilationError("Keyword merge prefix not modeled")
-            stack.append(_KeywordExpansion(sources + (str(update),)))
+            stack.append(_KeywordExpansion(sources + (str(update),), prefix))
         elif op == "KW_NAMES":
             if keyword_names is not None or type(value) is not tuple:
                 raise DecompilationError("Invalid keyword-call metadata")
@@ -1054,10 +1133,9 @@ def _render(
                     continue
                 raise DecompilationError("Unsupported method/implicit-argument call")
             if function is _BUILD_CLASS:
-                if keyword_names:
-                    raise DecompilationError("Class keyword arguments not modeled")
+                positional = len(arguments) - len(keyword_names or ())
                 if (
-                    len(arguments) < 2
+                    positional < 2
                     or not isinstance(arguments[0], _Function)
                     or arguments[1] != repr(arguments[0].code.co_name)
                     or arguments[0].defaults
@@ -1065,7 +1143,17 @@ def _render(
                 ):
                     raise DecompilationError("Unsupported class builder arguments")
                 stack.append(
-                    _Class(arguments[0].code, tuple(str(arg) for arg in arguments[2:]))
+                    _Class(
+                        arguments[0].code,
+                        tuple(str(arg) for arg in arguments[2:positional]),
+                        tuple(
+                            zip(
+                                keyword_names or (),
+                                map(str, arguments[positional:]),
+                                strict=True,
+                            )
+                        ),
+                    )
                 )
             else:
                 args = [str(arg) for arg in arguments]
@@ -1395,6 +1483,27 @@ def _render(
                     "Conditional expression stack merge not implemented"
                 )
             target = offsets.get(instruction.jump_target)
+            if loop_head is not None and instruction.jump_target == loop_head:
+                test = str(condition)
+                if op == "POP_JUMP_IF_TRUE":
+                    test = f"not ({test})"
+                elif op == "POP_JUMP_IF_NONE":
+                    test = f"({test}) is not None"
+                elif op == "POP_JUMP_IF_NOT_NONE":
+                    test = f"({test}) is None"
+                body = _render(
+                    instructions,
+                    offsets,
+                    index,
+                    end,
+                    module=module,
+                    private_class=private_class,
+                    loop_head=loop_head,
+                    loop_breaks=loop_breaks,
+                )
+                lines.append(f"if {test}:\n" + _block(body))
+                index = end
+                continue
             if target is None or not index <= target <= end:
                 raise DecompilationError("Backward or escaping conditional region")
             if (
@@ -1818,8 +1927,11 @@ def _render(
             elif isinstance(expression, _Class):
                 if expression.code.co_name != value:
                     raise DecompilationError("Class binding/name mismatch")
+                class_arguments = expression.bases + tuple(
+                    name + "=" + source for name, source in expression.keywords
+                )
                 bases = (
-                    "(" + ", ".join(expression.bases) + ")" if expression.bases else ""
+                    "(" + ", ".join(class_arguments) + ")" if class_arguments else ""
                 )
                 body = _translate(expression.code, module=False, class_body=True)
                 lines.append(
@@ -1874,6 +1986,14 @@ def _render(
             lines.append(stack.pop())
         elif op in {"DELETE_NAME", "DELETE_GLOBAL", "DELETE_FAST", "DELETE_DEREF"}:
             lines.append(f"del {value}")
+        elif op == "DELETE_SUBSCR":
+            key, owner = stack.pop(), stack.pop()
+            lines.append(f"del ({owner})[{key}]")
+        elif op == "DELETE_ATTR":
+            prefix = "_" + private_class.lstrip("_") if private_class else ""
+            if prefix and value.startswith(prefix + "__") and not value.endswith("__"):
+                value = value[len(prefix) :]
+            lines.append(f"del ({stack.pop()}).{value}")
         elif op == "RAISE_VARARGS":
             if instruction.arg == 0:
                 lines.append("raise")

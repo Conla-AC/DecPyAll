@@ -10,6 +10,7 @@ import subprocess
 from functools import lru_cache
 from pathlib import Path
 
+from pydecall.core.bootstrap import worker_arguments
 from pydecall.core.compat import dataclass
 from pydecall.core.errors import DecompilationError
 from pydecall.frontend.headers import inspect_header
@@ -78,19 +79,8 @@ def decompile_with_worker(path: Path, *, pool=None) -> WorkerResult | None:
                     release=identity.release,
                 )
                 return WorkerResult(source, identity.release)
-            bootstrap = (
-                "import sys; sys.path.insert(0,sys.argv[1]); "
-                "from pydecall.interfaces.worker import main; raise SystemExit(main())"
-            )
             run = subprocess.run(
-                [
-                    str(resolved),
-                    "-I",
-                    "-S",
-                    "-c",
-                    bootstrap,
-                    str(Path(__file__).resolve().parents[2]),
-                ],
+                worker_arguments(resolved, "main"),
                 input=json.dumps(request).encode("ascii"),
                 capture_output=True,
                 timeout=30,

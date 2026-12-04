@@ -34,6 +34,32 @@ def for_break_regions(instructions, offsets, start: int, stop: int, end: int):
         if item.opname not in {"POP_TOP", "REGION_BREAK_EXIT"} or index + 1 >= stop:
             index += 1
             continue
+        if index > start and (
+            instructions[index - 1].opname == "ROT_TWO"
+            or (
+                instructions[index - 1].opname == "SWAP"
+                and instructions[index - 1].arg in {2, 3}
+            )
+        ):
+            # A return value remains above the iterator. Its disposal cannot
+            # become a break merely because RETURN_VALUE also occurs later.
+            width = (
+                instructions[index - 1].arg
+                if instructions[index - 1].opname == "SWAP"
+                else 2
+            )
+            if (
+                index + width - 1 < stop
+                and all(
+                    i.opname == "POP_TOP"
+                    for i in instructions[index : index + width - 1]
+                )
+                and instructions[index + width - 1].opname == "RETURN_VALUE"
+            ):
+                index += width - 1
+                continue
+            index += 1
+            continue
         cleanup_end = index + 1
         while cleanup_end < stop and instructions[cleanup_end].opname == "POP_TOP":
             cleanup_end += 1

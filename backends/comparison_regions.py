@@ -8,12 +8,18 @@ from pydecall.core.errors import DecompilationError
 
 def chained_statement(items, offsets, swap, end, render):
     cursor = swap
-    if (
-        items[cursor].arg != 2
-        or items[cursor + 1].opname != "COPY"
-        or items[cursor + 1].arg != 2
-        or items[cursor + 2].opname != "COMPARE_OP"
-    ):
+    modern = (
+        items[cursor].opname == "SWAP"
+        and items[cursor].arg == 2
+        and items[cursor + 1].opname == "COPY"
+        and items[cursor + 1].arg == 2
+    )
+    historical = (
+        items[cursor].opname == "COPY"
+        and items[cursor].arg == 1
+        and items[cursor + 1].opname == "ROT_THREE"
+    )
+    if not (modern or historical) or items[cursor + 2].opname != "COMPARE_OP":
         raise DecompilationError("Unmodeled comparison stack permutation")
     branch = cursor + 3
     if items[branch].opname == "TO_BOOL":

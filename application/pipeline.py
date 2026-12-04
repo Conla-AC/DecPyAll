@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from time import perf_counter
@@ -29,7 +30,13 @@ def decompile(path: Path, *, workers=None) -> Result:
     started = perf_counter()
     with path.open("rb") as stream:
         magic = stream.read(4)
-    if len(magic) == 4 and magic != importlib.util.MAGIC_NUMBER:
+    selected = os.environ.get(
+        f"PYDECALL_PYTHON_{sys.version_info.major}_{sys.version_info.minor}"
+    )
+    foreign_build = (
+        selected and Path(selected).resolve() != Path(sys.executable).resolve()
+    )
+    if len(magic) == 4 and (magic != importlib.util.MAGIC_NUMBER or foreign_build):
         from pydecall.backends.modern import decompile_with_worker
 
         try:
