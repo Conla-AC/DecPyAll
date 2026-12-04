@@ -6,6 +6,7 @@ from pathlib import Path
 
 from pydecall.backends.legacy_render import render_legacy_source
 from pydecall.core.errors import DecompilationError
+from pydecall.core.legacy_dependencies import ensure_legacy_dependencies
 from pydecall.frontend.legacy_marshal import load_legacy_bytes
 from pydecall.validation.legacy_compiler import compile_legacy_source
 from pydecall.validation.legacy_constants import legacy_constant_key
@@ -61,6 +62,7 @@ def _is_cpython(info):
 def decompile_legacy(path: Path, *, interpreter=None, with_identity=False):
     """Return source only after matching target-version executable structure."""
     try:
+        ensure_legacy_dependencies()
         from xdis.magics import by_magic
     except ImportError as exc:
         raise DecompilationError(
@@ -139,11 +141,17 @@ def decompile_legacy(path: Path, *, interpreter=None, with_identity=False):
             )
         if original_signature != _signature(rebuilt_info[3], version):
             from pydecall.backends.legacy_layout import (
+                disjunction_guard_candidates,
                 flatten_else_candidates,
+                global_placement_candidates,
+                guarded_loop_candidates,
                 insert_else_candidates,
             )
 
             proposals = chain(
+                guarded_loop_candidates(source) if version <= (3, 7) else (),
+                disjunction_guard_candidates(source) if version == (3, 0) else (),
+                global_placement_candidates(source) if version <= (2, 2) else (),
                 flatten_else_candidates(source),
                 insert_else_candidates(source) if version[0] == 3 else (),
             )

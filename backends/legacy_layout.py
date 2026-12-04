@@ -78,6 +78,126 @@ def flatten_else_candidates(source, limit=16):
             yield candidate
 
 
+def global_placement_candidates(source, limit=12):
+    """Recover old declaration-only SET_LINENO positions under the exact gate."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return
+    lines = source.splitlines(keepends=True)
+    emitted = 0
+    for owner in ast.walk(tree):
+        if not isinstance(owner, ast.FunctionDef):
+            continue
+        body = owner.body
+        first = 0
+        if (
+            body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+        ):
+            first = 1
+        finish = first
+        while finish < len(body) and isinstance(body[finish], ast.Global):
+            finish += 1
+        if finish == first:
+            continue
+        begin_row = body[first].lineno - 1
+        end_row = body[finish - 1].end_lineno
+        for statement in body[finish:]:
+            if emitted >= limit:
+                return
+            row = statement.end_lineno
+            yield "".join(
+                lines[:begin_row]
+                + lines[end_row:row]
+                + lines[begin_row:end_row]
+                + lines[row:]
+            )
+            emitted += 1
+
+
+def guarded_loop_candidates(source, limit=12):
+    """Propose either guard layout; no proposal bypasses target verification."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return
+    emitted = 0
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.While):
+            continue
+        constant = isinstance(node.test, ast.Constant) and bool(node.test.value)
+        if constant and (
+            len(node.body) != 1
+            or not isinstance(node.body[0], ast.If)
+            or node.body[0].orelse
+        ):
+            continue
+        changed = copy.deepcopy(tree)
+        for candidate in ast.walk(changed):
+            if isinstance(candidate, ast.While) and candidate.lineno == node.lineno:
+                if constant:
+                    guard = candidate.body[0]
+                    candidate.test, candidate.body = guard.test, guard.body
+                else:
+                    candidate.body = [
+                        ast.If(test=candidate.test, body=candidate.body, orelse=[])
+                    ]
+                    candidate.test = ast.Constant(value=1)
+                break
+        yield ast.unparse(ast.fix_missing_locations(changed)) + "\n"
+        emitted += 1
+        if emitted >= limit:
+            return
+
+
+def disjunction_guard_candidates(source, limit=8):
+    """Propose the common early JUMP_IF_TRUE disjunction reconstruction."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return
+    emitted = 0
+    for owner in ast.walk(tree):
+        for field, suite in ast.iter_fields(owner):
+            if not isinstance(suite, list):
+                continue
+            for index, node in enumerate(suite):
+                if (
+                    not isinstance(node, ast.If)
+                    or node.orelse
+                    or not isinstance(node.test, ast.UnaryOp)
+                    or not isinstance(node.test.op, ast.Not)
+                    or len(node.body) != 2
+                    or not isinstance(node.body[0], ast.If)
+                    or node.body[0].orelse
+                    or not isinstance(node.body[1], ast.Return)
+                ):
+                    continue
+                changed = copy.deepcopy(tree)
+                for copied_owner in ast.walk(changed):
+                    copied = getattr(copied_owner, field, None)
+                    if not isinstance(copied, list) or index >= len(copied):
+                        continue
+                    candidate = copied[index]
+                    if (
+                        isinstance(candidate, ast.If)
+                        and candidate.lineno == node.lineno
+                    ):
+                        inner, tail = candidate.body
+                        candidate.test = ast.BoolOp(
+                            op=ast.Or(), values=[candidate.test.operand, inner.test]
+                        )
+                        candidate.body = inner.body
+                        copied.insert(index + 1, tail)
+                        break
+                yield ast.unparse(ast.fix_missing_locations(changed)) + "\n"
+                emitted += 1
+                if emitted >= limit:
+                    return
+
+
 def _flatten_else_once(source, limit):
     """Remove one else wrapper without changing strings or expression text.
 

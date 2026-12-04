@@ -1,10 +1,43 @@
-"""Correct the CPython 2.0 code layout without changing xdis globals."""
+"""Read historical code layouts without changing xdis globals."""
 
 import io
 import struct
 from functools import lru_cache
 
 from pydecall.core.errors import DecompilationError
+from pydecall.core.legacy_dependencies import ensure_legacy_dependencies
+
+
+@lru_cache(maxsize=1)
+def _early_reader():
+    from xdis.codetype.code13 import Code13
+    from xdis.magics import magic_int2tuple
+    from xdis.unmarshal import _VersionIndependentUnmarshaller
+
+    class EarlyReader(_VersionIndependentUnmarshaller):
+        def t_code(self, save_ref, bytes_for_s=False):
+            if save_ref:
+                raise DecompilationError("Reference flags are invalid in early marshal")
+            self.version_tuple = magic_int2tuple(self.magic_int)
+            # 1.0-1.2 marshal.c writes five objects, with no argument/local
+            # counts. In 1.0/1.1 a lambda's code name is actually None.
+            code = self.r_object(bytes_for_s=True)
+            consts, names, filename, name = (self.r_object() for _ in range(4))
+            result = Code13(
+                0,
+                0,
+                0,
+                code,
+                consts,
+                names,
+                (),
+                filename,
+                "<anonymous>" if name is None else name,
+            )
+            result.co_name = name
+            return result
+
+    return EarlyReader
 
 
 @lru_cache(maxsize=1)
@@ -51,20 +84,24 @@ def _python20_reader():
 def load_legacy_bytes(data):
     from pydecall.frontend.headers import inspect_header
 
-    inspect_header(data)
-    if data[:4] != b"\x87\xc6\r\n":
+    header = inspect_header(data)
+    ensure_legacy_dependencies()
+    early = all(version < (1, 3) for version in header.versions)
+    if not early and data[:4] != b"\x87\xc6\r\n":
         from xdis.load import load_module_from_file_object
 
         return load_module_from_file_object(io.BytesIO(data))
     stream = io.BytesIO(data[8:])
-    reader = _python20_reader()(stream, 50823, False, code_objects={})
+    magic = struct.unpack_from("<H", data)[0]
+    reader_type = _early_reader() if early else _python20_reader()
+    reader = reader_type(stream, magic, False, code_objects={})
     code = reader.load()
     if stream.read(1) or not hasattr(code, "co_code"):
-        raise DecompilationError("Invalid Python 2.0 code payload")
+        raise DecompilationError("Invalid historical code payload")
     return (
-        (2, 0),
+        reader.version_tuple if early else (2, 0),
         struct.unpack_from("<I", data, 4)[0],
-        50823,
+        magic,
         code,
         False,
         None,
