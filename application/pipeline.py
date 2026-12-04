@@ -24,13 +24,13 @@ class Result:
     verification_interpreter: tuple[int, int, int] | None = None
 
 
-def decompile(path: Path, *, workers=None) -> Result:
+def decompile(path: Path, *, workers=None, interpreter=None) -> Result:
     """Return only verified source from the native fast path."""
     path = Path(path)
     started = perf_counter()
     with path.open("rb") as stream:
         magic = stream.read(4)
-    selected = os.environ.get(
+    selected = interpreter or os.environ.get(
         f"PYDECALL_PYTHON_{sys.version_info.major}_{sys.version_info.minor}"
     )
     foreign_build = (
@@ -40,7 +40,7 @@ def decompile(path: Path, *, workers=None) -> Result:
         from pydecall.backends.modern import decompile_with_worker
 
         try:
-            worker = decompile_with_worker(path, pool=workers)
+            worker = decompile_with_worker(path, pool=workers, interpreter=interpreter)
         except DecompilationError:
             from pydecall.frontend.headers import inspect_pyc
 
@@ -50,8 +50,10 @@ def decompile(path: Path, *, workers=None) -> Result:
             # unchecked candidate when the other rejects a control-flow shape.
             from pydecall.backends.legacy import decompile_legacy
 
-            source = decompile_legacy(path)
-            return Result(source, "uncompyle6", True, perf_counter() - started)
+            source, release = decompile_legacy(
+                path, interpreter=interpreter, with_identity=True
+            )
+            return Result(source, "uncompyle6", True, perf_counter() - started, release)
         if worker is not None:
             return Result(
                 worker.source,
@@ -62,8 +64,10 @@ def decompile(path: Path, *, workers=None) -> Result:
             )
         from pydecall.backends.legacy import decompile_legacy
 
-        source = decompile_legacy(path)
-        return Result(source, "uncompyle6", True, perf_counter() - started)
+        source, release = decompile_legacy(
+            path, interpreter=interpreter, with_identity=True
+        )
+        return Result(source, "uncompyle6", True, perf_counter() - started, release)
     code = load_pyc(path)
     try:
         source = translate(code)
@@ -91,7 +95,7 @@ class BatchResult:
     error: str | None
 
 
-def decompile_many(paths):
+def decompile_many(paths, *, interpreter=None):
     """Stream independent results while sharing matching interpreter workers."""
     from pydecall.backends.worker_pool import WorkerPool
 
@@ -99,6 +103,10 @@ def decompile_many(paths):
         for path in paths:
             path = Path(path)
             try:
-                yield BatchResult(path, decompile(path, workers=workers), None)
+                yield BatchResult(
+                    path,
+                    decompile(path, workers=workers, interpreter=interpreter),
+                    None,
+                )
             except (OSError, DecompilationError) as exc:
                 yield BatchResult(path, None, str(exc))

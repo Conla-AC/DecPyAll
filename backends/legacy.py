@@ -58,7 +58,7 @@ def _is_cpython(info):
     return implementation is False or getattr(implementation, "name", None) == "CPython"
 
 
-def decompile_legacy(path: Path) -> str:
+def decompile_legacy(path: Path, *, interpreter=None, with_identity=False):
     """Return source only after matching target-version executable structure."""
     try:
         from xdis.magics import by_magic
@@ -85,15 +85,33 @@ def decompile_legacy(path: Path) -> str:
             raise DecompilationError("Only CPython legacy verification is implemented")
         versions = [(1, 1), (1, 2)] if loaded[2] == 39171 else [version]
         key = f"PYDECALL_PYTHON_{version[0]}_{version[1]}"
-        interpreter = None
-        for selected in versions:
-            selected_key = f"PYDECALL_PYTHON_{selected[0]}_{selected[1]}"
-            if os.environ.get(selected_key):
-                version, key = selected, selected_key
-                interpreter = os.environ[key]
-                break
+        if interpreter is None:
+            for selected in versions:
+                selected_key = f"PYDECALL_PYTHON_{selected[0]}_{selected[1]}"
+                if os.environ.get(selected_key):
+                    version, key = selected, selected_key
+                    interpreter = os.environ[key]
+                    break
         if not interpreter:
             raise DecompilationError(f"Set {key} to a matching interpreter")
+        from pydecall.backends.modern import _identity
+
+        resolved = Path(interpreter).resolve(strict=True)
+        stat = resolved.stat()
+        identity = _identity(
+            str(resolved), stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+        )
+        if identity.release[:2] not in versions:
+            raise DecompilationError("Explicit legacy interpreter version mismatch")
+        with path.open("rb") as stream:
+            if stream.read(4).hex() != identity.magic_hex:
+                raise DecompilationError("Explicit legacy interpreter magic mismatch")
+        version = identity.release[:2]
+        interpreter = identity.executable
+
+        def published(source):
+            return (source, identity.release) if with_identity else source
+
         original_immutable = _signature(original)
         original_signature = _signature(original, version)
         source = render_legacy_source(
@@ -141,9 +159,9 @@ def decompile_legacy(path: Path) -> str:
                     and _is_cpython(candidate_info)
                     and original_signature == _signature(candidate_info[3], version)
                 ):
-                    return candidate
+                    return published(candidate)
             raise DecompilationError("Legacy recompilation mismatch; source withheld")
-        return source
+        return published(source)
     except DecompilationError:
         raise
     except Exception as exc:

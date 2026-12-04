@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "scope": "Bounded smoke fixtures only; never complete language or patch coverage. The modern suite is currently selected for 3.8+ testing; exclusion does not prove an older language lacks that syntax.",
+  "base": {
+    "assignment": "a = 1\nb = a + 2\n",
+    "function": "def add(a, b):\n    return a + b\n",
+    "conditional": "def choose(x):\n    if x is None:\n        return 1\n    return 2\n",
+    "nested": "def choose(x, y):\n    if x:\n        if y:\n            return 1\n        else:\n            return 2\n    else:\n        return 3\n",
+    "call": "def add(a, b):\n    return a + b\nanswer = add(1, 2)\n",
+    "while": "def f(n):\n    while n > 0:\n        n -= 1\n    return n\n",
+    "for": "def f(xs):\n    y = 0\n    for x in xs:\n        y += x\n    return y\n",
+    "closure": "def f(x):\n    def g(y):\n        return x + y\n    return g\n",
+    "typed_except": "def f(x):\n    try:\n        return 1 / x\n    except ZeroDivisionError:\n        return -1\n",
+    "finally": "def f(x):\n    try:\n        return 1 / x\n    finally:\n        print(x)\n",
+    "mixed": "def f(x):\n    try:\n        y = 1 / x\n    except ZeroDivisionError:\n        y = 0\n    finally:\n        print(x)\n    return y\n"
+  },
+  "modern": {
+    "folded_small_integer": "answer=40+2\n",
+    "set_expansion_effects": "def f(x):\n    return {first(), *x, last()}\n",
+    "import_star": "from package import *\n",
+    "relative_import_star": "from ..package import *\n",
+    "metaclass": "class C(Base, metaclass=Meta):\n    value = 1\n",
+    "class_keywords": "class C(Base, metaclass=Meta, flag=option()):\n    pass\n",
+    "delete_attribute": "def f(owner):\n    del owner.value\n",
+    "delete_subscript": "def f(owner, key):\n    del owner[key]\n",
+    "delete_private": "class C:\n    def f(self):\n        del self.__secret\n",
+    "delete_slice": "def f(owner):\n    del owner[1:3]\n",
+    "star_positional": "def f(fn, args):\n    return fn(*args)\n",
+    "star_mapping": "def f(fn, args, kw):\n    return fn(*args, **kw)\n",
+    "star_keyword": "def f(fn, args):\n    return fn(*args, key=1)\n",
+    "star_keyword_prefix": "def f(fn, args, kw):\n    return fn(*args, key=1, **kw)\n",
+    "star_keyword_middle": "def f(fn, args, kw):\n    return fn(*args, **kw, key=1)\n",
+    "star_literal_mapping": "def f(fn, args):\n    return fn(*args, **{'key': 1})\n",
+    "star_multiple_mappings": "def f(fn, args, a, b):\n    return fn(*args, **a, **b)\n",
+    "loop_return": "def f(xs):\n    for x in xs:\n        if predicate(x):\n            return x\n    return None\n",
+    "loop_return_call": "def f(xs):\n    for x in xs:\n        if predicate(x):\n            return result(x)\n    return fallback()\n",
+    "chained_assertion": "def f(x):\n    assert 1 <= x <= 12, x\n    return x\n",
+    "chained_assertion_effect": "def f(x):\n    assert first() < x < last(), message(x)\n    return x\n"
+  }
+}

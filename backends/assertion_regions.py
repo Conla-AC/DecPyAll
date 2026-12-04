@@ -1,5 +1,7 @@
 """Recognize assertion-only failure paths without calling AssertionError."""
 
+import sys
+
 from pydecall.core.errors import DecompilationError
 
 
@@ -11,15 +13,22 @@ def assertion_message(items, begin, finish, render):
     if begin >= finish:
         return None
     first = items[begin]
+    legacy_global = (
+        sys.version_info[:2] < (3, 9)
+        and first.opname == "LOAD_GLOBAL"
+        and first.argval == "AssertionError"
+    )
     if not (
         first.opname == "LOAD_ASSERTION_ERROR"
-        or (first.opname == "LOAD_GLOBAL" and first.argval == "AssertionError")
+        or legacy_global
         or (
             first.opname == "LOAD_COMMON_CONSTANT" and first.argrepr == "AssertionError"
         )
     ):
         return None
     if (items[finish - 1].opname, items[finish - 1].arg) != ("RAISE_VARARGS", 1):
+        if legacy_global:
+            return None
         raise DecompilationError("Assertion failure path does not raise")
     if begin + 2 == finish:
         return ""
@@ -27,5 +36,7 @@ def assertion_message(items, begin, finish, render):
         ("CALL", 0),
         ("CALL_FUNCTION", 1),
     }:
+        if legacy_global:
+            return None
         raise DecompilationError("Assertion message call shape differs")
     return ", " + render(begin + 1, finish - 2)

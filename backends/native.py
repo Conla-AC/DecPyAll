@@ -17,6 +17,7 @@ from pydecall.backends.loop_regions import (
     for_break_regions,
     normal_for_exit,
     while_break_regions,
+    while_condition_view,
 )
 from pydecall.core.compat import dataclass, zip
 from pydecall.core.errors import DecompilationError, UnbalancedStackError
@@ -46,12 +47,16 @@ class _Function:
         if self.code.co_name != "<lambda>" or self.decorators or self.annotations:
             raise DecompilationError("Function cannot be used as an inline expression")
         body = _translate(self.code, module=False)
-        tree = ast.parse("def placeholder():\n" + textwrap.indent(body, "    "))
+        wrapped = "def placeholder():\n" + textwrap.indent(body, "    ")
+        tree = ast.parse(wrapped)
         statements = tree.body[0].body
         if len(statements) != 1 or not isinstance(statements[0], ast.Return):
             raise DecompilationError("Lambda body is not a single expression")
+        expression = ast.get_source_segment(wrapped, statements[0].value)
+        if expression is None:
+            raise DecompilationError("Lambda expression source span is unavailable")
         parameters = _parameters(self.code, self.defaults, self.kwdefaults)
-        return f"(lambda {parameters}: {ast.unparse(statements[0].value)})"
+        return f"(lambda {parameters}: ({expression}))"
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,7 +260,7 @@ def _parameters(
     kwdefaults: tuple[tuple[str, str], ...] = (),
     annotations: tuple[tuple[str, str], ...] = (),
 ) -> str:
-    if code.co_flags & (inspect.CO_ASYNC_GENERATOR | inspect.CO_ITERABLE_COROUTINE):
+    if code.co_flags & inspect.CO_ITERABLE_COROUTINE:
         raise DecompilationError(
             "Generator/coroutine reconstruction is not implemented"
         )
@@ -326,7 +331,12 @@ def _translate(
         from pydecall.backends.exception_common import coalesce_not_taken_gaps
 
         entries = coalesce_not_taken_gaps(instructions, entries)
-    if code.co_flags & inspect.CO_GENERATOR:
+    if code.co_flags & inspect.CO_ASYNC_GENERATOR:
+        from pydecall.backends.generator_regions import prepare_async_generator
+
+        instructions = prepare_async_generator(instructions, entries)
+        entries = ()
+    elif code.co_flags & inspect.CO_GENERATOR:
         from pydecall.backends.generator_regions import prepare_generator
 
         instructions = prepare_generator(instructions, entries)
@@ -363,6 +373,12 @@ def _translate(
             len(instructions),
             module=module or class_body,
             private_class=code.co_name if class_body else lexical_class,
+            preserve_leading_nop=not module
+            and not class_body
+            and not code.co_flags
+            & (
+                inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
+            ),
         )
     if not module:
         nonlocals = sorted(
@@ -411,6 +427,7 @@ def _render(
     expression_only: bool = False,
     tail_return: bool = False,
     private_class: str | None = None,
+    preserve_leading_nop: bool = False,
 ) -> list[str]:
     """Render forward, stack-balanced regions; refuse unstructured edges."""
     stack: list = []
@@ -419,6 +436,11 @@ def _render(
     expression_start = start
     raising_region = False
     keyword_names = None
+    loop_heads = {
+        item.jump_target
+        for item in instructions[start:end]
+        if item.opname == "JUMP_BACKWARD"
+    }
     while index < end:
         if not stack:
             expression_start = index
@@ -426,6 +448,61 @@ def _render(
         index += 1
         op = instruction.opname
         value = instruction.argval
+        if (
+            not stack
+            and not expression_only
+            and (op in {"NOP", "RESUME"} or instruction.offset in loop_heads)
+        ):
+            from pydecall.backends.loop_regions import (
+                infinite_loop_region,
+                infinite_return_breaks,
+            )
+
+            constant_loop = infinite_loop_region(instructions, index - 1, end)
+            if constant_loop is not None and constant_loop[3] != loop_head:
+                begin, finish, exit_index, head = constant_loop
+                try:
+                    breaks, join = while_break_regions(
+                        instructions,
+                        offsets,
+                        begin,
+                        finish,
+                        exit_index,
+                        end,
+                        conditional=True,
+                    )
+                    continuation = []
+                    if exit_index == end and not breaks:
+                        returns = infinite_return_breaks(instructions, begin, finish)
+                        if returns is not None:
+                            breaks, tail_begin, tail_end = returns
+                            continuation = _render(
+                                instructions,
+                                offsets,
+                                tail_begin,
+                                tail_end,
+                                module=module,
+                                private_class=private_class,
+                            )
+                    body = _render(
+                        while_condition_view(instructions, begin, finish, head, head),
+                        offsets,
+                        begin,
+                        finish,
+                        module=module,
+                        private_class=private_class,
+                        loop_head=head,
+                        loop_breaks=breaks,
+                    )
+                except (DecompilationError, IndexError):
+                    pass
+                else:
+                    lines.append("while True:\n" + _block(body))
+                    lines.extend(continuation)
+                    index = join
+                    continue
+            if op == "NOP" and preserve_leading_nop and not lines:
+                lines.append("pass")
         if raising_region and op not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}:
             raise DecompilationError("Raising region has an unmodeled continuation")
         if any(value is _RETURN_REGION for value in stack) and op not in {
@@ -472,7 +549,7 @@ def _render(
             if op == "RAISE_BLOCK":
                 raising_region = True
             continue
-        if loop_breaks and index - 1 in loop_breaks:
+        if loop_breaks and index - 1 in loop_breaks and not op.startswith("POP_JUMP"):
             resume = loop_breaks[index - 1]
             if stack or resume > end:
                 raise DecompilationError(
@@ -560,22 +637,13 @@ def _render(
         ):
             # A for-body is rendered without its live iterator. CPython removes
             # that iterator beneath a returned value with SWAP/POP_TOP.
-            owner = offsets.get(loop_head) if loop_head is not None else None
-            width = 3 if sys.version_info[:2] >= (3, 15) else 2
-            if (
-                (instruction.arg == width if op == "SWAP" else op == "ROT_TWO")
-                and len(stack) == 1
-                and owner is not None
-                and instructions[owner].opname == "FOR_ITER"
-                and index + width - 1 < end
-                and all(
-                    i.opname == "POP_TOP"
-                    for i in instructions[index : index + width - 1]
-                )
-                and instructions[index + width - 1].opname == "RETURN_VALUE"
-            ):
-                index += width - 1
-                continue
+            if len(stack) == 1 and op in {"SWAP", "ROT_TWO"}:
+                from pydecall.backends.loop_regions import iterator_return_cleanup
+
+                returned = iterator_return_cleanup(instructions, index - 1, end)
+                if returned is not None:
+                    index = returned
+                    continue
             from pydecall.backends.comparison_regions import chained_statement
 
             if len(stack) < 2:
@@ -938,7 +1006,11 @@ def _render(
             if not isinstance(iterator, _Iterator) or stack:
                 raise DecompilationError("Unsupported iterator stack layout")
             stop = offsets.get(instruction.jump_target)
-            if stop is None or not index < stop < end:
+            if stop is None or not (
+                index < stop < end
+                or sys.version_info[:2] < (3, 12)
+                and index < stop == end
+            ):
                 raise DecompilationError("For-loop exit escapes the region")
             if (
                 sys.version_info[:2] >= (3, 12)
@@ -948,7 +1020,14 @@ def _render(
             from pydecall.backends.loop_bindings import loop_binding
 
             view, body_start, target_name = loop_binding(instructions, index, stop)
-            breaks, join = for_break_regions(view, offsets, body_start, stop, end)
+            breaks, join = for_break_regions(
+                view,
+                offsets,
+                body_start,
+                stop,
+                end,
+                outer_loop_head=loop_head,
+            )
             body_end = stop
             if (
                 sys.version_info[:2] < (3, 12)
@@ -977,6 +1056,8 @@ def _render(
                     join,
                     module=module,
                     private_class=private_class,
+                    loop_head=loop_head,
+                    loop_breaks=loop_breaks,
                 )
                 lines.append("else:\n" + _block(otherwise))
             index = join
@@ -1095,7 +1176,10 @@ def _render(
                     and generator.code.co_name == "<genexpr>"
                     and (
                         isinstance(argument, _Iterator)
-                        or sys.version_info[:2] >= (3, 15)
+                        or (
+                            sys.version_info[:2] >= (3, 15)
+                            or sys.version_info[:3] == (3, 13, 4)
+                        )
                         and isinstance(argument, str)
                     )
                     and not generator.defaults
@@ -1290,7 +1374,10 @@ def _render(
             )
             lines.append(f"{container}[{start}:{stop}] = {expression}")
         elif op == "YIELD_VALUE":
-            if instruction.arg not in {0, 1, 2} or not stack:
+            if (
+                instruction.arg not in {0, 1, 2}
+                and not (instruction.arg is None and sys.version_info[:2] < (3, 12))
+            ) or not stack:
                 raise DecompilationError("Generator yield operand shape differs")
             stack.append(f"(yield {stack.pop()})")
         elif op == "STORE_SUBSCR":
@@ -1333,6 +1420,17 @@ def _render(
             "POP_JUMP_IF_NOT_NONE",
         }:
             condition = stack.pop()
+            if loop_breaks and index - 1 in loop_breaks:
+                if stack:
+                    raise DecompilationError("Conditional break has a stack prefix")
+                if op == "POP_JUMP_IF_FALSE":
+                    condition = f"not ({condition})"
+                elif op == "POP_JUMP_IF_NONE":
+                    condition = f"({condition}) is None"
+                elif op == "POP_JUMP_IF_NOT_NONE":
+                    condition = f"({condition}) is not None"
+                lines.append(f"if {condition}:\n    break")
+                continue
             target = offsets.get(instruction.jump_target)
             if (
                 not stack
@@ -1517,15 +1615,19 @@ def _render(
                     item.opname in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
                     for item in instructions[index : target - 1]
                 )
-                and instructions[end - 1].opname
-                in {"JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT"}
-                and instructions[end - 1].jump_target == loop_head
             ):
+                body_end = end
+                if (
+                    instructions[end - 1].opname
+                    in {"JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT"}
+                    and instructions[end - 1].jump_target == loop_head
+                ):
+                    body_end -= 1
                 body = _render(
                     instructions,
                     offsets,
                     target,
-                    end - 1,
+                    body_end,
                     module=module,
                     private_class=private_class,
                     loop_head=loop_head,
@@ -1592,7 +1694,13 @@ def _render(
                     end,
                 )
                 body = _render(
-                    instructions,
+                    while_condition_view(
+                        instructions,
+                        index,
+                        target - 1,
+                        tail.jump_target,
+                        tail.jump_target,
+                    ),
                     offsets,
                     index,
                     target - 1,
@@ -1626,27 +1734,29 @@ def _render(
                 }
                 and tail.jump_target == instructions[index].offset
             ):
-                inverse = {
-                    "POP_JUMP_IF_FALSE": "POP_JUMP_IF_TRUE",
-                    "POP_JUMP_IF_TRUE": "POP_JUMP_IF_FALSE",
-                    "POP_JUMP_IF_NONE": "POP_JUMP_IF_NOT_NONE",
-                    "POP_JUMP_IF_NOT_NONE": "POP_JUMP_IF_NONE",
-                }
-                expression = instructions[expression_start : index - 1]
-                repeat_start = target - 1 - len(expression)
-                repeated = instructions[repeat_start : target - 1]
-                if (
-                    repeat_start < index
-                    or tail.opname != inverse[op]
-                    or [(i.opname, i.argval) for i in expression]
-                    != [(i.opname, i.argval) for i in repeated]
-                ):
+                from pydecall.backends.loop_regions import repeated_while_condition
+
+                repeat_start = repeated_while_condition(
+                    instructions,
+                    offsets,
+                    expression_start,
+                    instruction,
+                    target - 1,
+                    historical=True,
+                )
+                if repeat_start is None or repeat_start < index:
                     raise DecompilationError("Historical while condition copies differ")
                 breaks, join = while_break_regions(
                     instructions, offsets, index, repeat_start, target, end
                 )
                 body = _render(
-                    instructions,
+                    while_condition_view(
+                        instructions,
+                        index,
+                        repeat_start,
+                        instructions[expression_start].offset,
+                        instructions[repeat_start].offset,
+                    ),
                     offsets,
                     index,
                     repeat_start,
@@ -1686,18 +1796,16 @@ def _render(
                 and loop_tail.jump_target == instructions[index].offset
                 and loop_tail_index - 1 >= index
             ):
-                repeat_jump = instructions[loop_tail_index - 1]
-                expression = instructions[expression_start : index - 1]
-                repeat_start = loop_tail_index - 1 - len(expression)
-                repeated = instructions[repeat_start : loop_tail_index - 1]
-                if (
-                    repeat_start < index
-                    or repeat_jump.opname != op
-                    or repeat_jump.jump_target
-                    != instructions[loop_tail_index + 1].offset
-                    or [(i.opcode, i.arg) for i in expression]
-                    != [(i.opcode, i.arg) for i in repeated]
-                ):
+                from pydecall.backends.loop_regions import repeated_while_condition
+
+                repeat_start = repeated_while_condition(
+                    instructions,
+                    offsets,
+                    expression_start,
+                    instruction,
+                    loop_tail_index,
+                )
+                if repeat_start is None or repeat_start < index:
                     raise DecompilationError(
                         "While-loop repeated condition is not verified"
                     )
@@ -1710,7 +1818,13 @@ def _render(
                     end,
                 )
                 body = _render(
-                    instructions,
+                    while_condition_view(
+                        instructions,
+                        index,
+                        repeat_start,
+                        instructions[expression_start].offset,
+                        instructions[repeat_start].offset,
+                    ),
                     offsets,
                     index,
                     repeat_start,
@@ -1743,6 +1857,38 @@ def _render(
                 else:
                     index = join
                 continue
+            if sys.version_info[:2] < (3, 10) or sys.version_info[:2] >= (3, 14):
+                head = instructions[expression_start].offset
+                if any(
+                    item.opname == "JUMP_BACKWARD" and item.jump_target == head
+                    for item in instructions[index:target]
+                ):
+                    breaks, join = while_break_regions(
+                        instructions, offsets, index, target, target, end
+                    )
+                    body = _render(
+                        instructions,
+                        offsets,
+                        index,
+                        target,
+                        module=module,
+                        private_class=private_class,
+                        loop_head=head,
+                        loop_breaks=breaks,
+                    )
+                    lines.append(f"while {condition}:\n" + _block(body))
+                    if join > target:
+                        otherwise = _render(
+                            instructions,
+                            offsets,
+                            target,
+                            join,
+                            module=module,
+                            private_class=private_class,
+                        )
+                        lines.append("else:\n" + _block(otherwise))
+                    index = join
+                    continue
             tail_is_break = bool(
                 loop_breaks
                 and any(
@@ -1750,15 +1896,60 @@ def _render(
                     for marker, resume in loop_breaks.items()
                 )
             )
+            from pydecall.backends.conditional_regions import mixed_branch_join
+
+            shared_join = mixed_branch_join(
+                instructions,
+                offsets,
+                index,
+                target,
+                end,
+                loop_breaks,
+            )
+            if shared_join is not None:
+                view_offsets = dict(offsets)
+                view_offsets[instructions[shared_join].offset] = target
+                try:
+                    positive = _render(
+                        instructions,
+                        view_offsets,
+                        index,
+                        target,
+                        module=module,
+                        private_class=private_class,
+                        loop_head=loop_head,
+                        loop_breaks=loop_breaks,
+                    )
+                    negative = _render(
+                        instructions,
+                        offsets,
+                        target,
+                        shared_join,
+                        module=module,
+                        private_class=private_class,
+                        loop_head=loop_head,
+                        loop_breaks=loop_breaks,
+                    )
+                except (DecompilationError, IndexError):
+                    pass
+                else:
+                    lines.append(f"if {condition}:\n" + _block(positive))
+                    if negative:
+                        lines.append("else:\n" + _block(negative))
+                    index = shared_join
+                    continue
             if tail is not None and tail.opname == "JUMP_FORWARD" and not tail_is_break:
                 join = offsets.get(tail.jump_target)
                 if join is None or not target <= join <= end:
                     raise DecompilationError(
                         "Conditional join escapes the current region"
                     )
+                arm_offsets = dict(offsets)
+                if join < len(instructions):
+                    arm_offsets[instructions[join].offset] = target - 1
                 positive = _render(
                     instructions,
-                    offsets,
+                    arm_offsets,
                     index,
                     target - 1,
                     module=module,
@@ -1970,7 +2161,8 @@ def _render(
                     )
                     + (
                         "async "
-                        if expression.code.co_flags & inspect.CO_COROUTINE
+                        if expression.code.co_flags
+                        & (inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR)
                         else ""
                     )
                     + f"def {function_name}({parameters})"
@@ -2011,7 +2203,13 @@ def _render(
                 )
         elif op == "RETURN_CONST":
             if not module:
-                lines.append(f"return {value!r}")
+                from pydecall.backends.generator_regions import ASYNC_RETURN
+
+                lines.append(
+                    "return"
+                    if instruction.argrepr == ASYNC_RETURN
+                    else f"return {value!r}"
+                )
             elif value is not None:
                 raise DecompilationError("Non-None module return")
         elif op == "RETURN_VALUE":

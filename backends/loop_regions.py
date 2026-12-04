@@ -1,6 +1,207 @@
 """Recognize iterator cleanup and compiler-duplicated return tails."""
 
+import sys
+from dataclasses import replace
+
 from pydecall.core.errors import DecompilationError
+
+
+def infinite_loop_region(items, marker, end):
+    """Locate a candidate constant loop with a terminal unconditional latch."""
+    begin = marker + (items[marker].opname in {"NOP", "RESUME"})
+    while begin < end and items[begin].opname in {"NOP", "NOT_TAKEN"}:
+        begin += 1
+    if begin >= end:
+        return None
+    depth = 0
+    for item in items[begin:end]:
+        if item.jump_target is not None:
+            # A condition at the loop head belongs to the conditional-loop
+            # recognizer. Do not turn a finite while into while True + break.
+            return None
+        if item.stack_fallthrough is None:
+            return None
+        depth += item.stack_fallthrough
+        if depth == 0 and item.opname.startswith(("STORE_", "DELETE_", "POP_TOP")):
+            break
+    else:
+        return None
+    possible_heads = {items[begin].offset} | {
+        item.offset for item in items[marker:begin] if item.opname == "NOP"
+    }
+    latches = [
+        index
+        for index in range(begin, end)
+        if items[index].opname == "JUMP_BACKWARD"
+        and items[index].jump_target in possible_heads
+    ]
+    if not latches:
+        return None
+    heads = {items[index].jump_target for index in latches}
+    if len(heads) != 1:
+        return None
+    head = heads.pop()
+    latch = latches[-1]
+    finish = latch
+    while finish > begin and items[finish - 1].opname == "EXTENDED_ARG":
+        finish -= 1
+    if sys.version_info[:2] >= (3, 14) and latch + 1 < end:
+        cursor = latch + 1
+        while cursor < end and items[cursor].opname in {
+            "LOAD_CONST",
+            "LOAD_FAST",
+            "LOAD_FAST_BORROW",
+            "LOAD_FAST_CHECK",
+            "LOAD_DEREF",
+            "LOAD_SMALL_INT",
+            "LOAD_COMMON_CONSTANT",
+        }:
+            cursor += 1
+        if cursor == end - 1 and items[cursor].opname == "RETURN_VALUE":
+            # A conditional return may be laid out after the last latch. An
+            # actual break has its own NOP before the post-loop return instead.
+            return begin, end, end, head
+    return begin, finish, latch + 1, head
+
+
+def infinite_return_breaks(items, begin, finish):
+    """Recover one shared return after NOP-marked exits from a constant loop."""
+    tails = []
+    for index in range(begin, finish):
+        if items[index].opname != "NOP":
+            continue
+        cursor = index + 1
+        while cursor < finish and items[cursor].opname in {
+            "LOAD_CONST",
+            "LOAD_FAST",
+            "LOAD_FAST_CHECK",
+            "LOAD_FAST_BORROW",
+            "LOAD_DEREF",
+            "LOAD_SMALL_INT",
+            "LOAD_COMMON_CONSTANT",
+        }:
+            cursor += 1
+        if cursor < finish and items[cursor].opname in {"RETURN_VALUE", "RETURN_CONST"}:
+            tails.append((index, cursor + 1))
+    if not tails:
+        return None
+    signatures = {
+        tuple((i.opname, i.arg) for i in items[first + 1 : last])
+        for first, last in tails
+    }
+    if len(signatures) != 1:
+        return None
+    return dict(tails), tails[0][0] + 1, tails[0][1]
+
+
+def while_condition_view(items, begin, end, header, repeat):
+    """Unify edges to a known loop condition and its unconditional back edge.
+
+    This is a recognition view only. The real code and exception table are never
+    changed and the reconstructed continue must reproduce the original bytecode.
+    """
+    view = list(items)
+    by_offset = {item.offset: item for item in items}
+    for index in range(begin, end):
+        item = items[index]
+        destination = by_offset.get(item.jump_target)
+        if (
+            item.opname in {"JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT"}
+            and item.jump_target == header
+            or item.opname.startswith("POP_JUMP")
+            and destination is not None
+            and destination.opname == "JUMP_BACKWARD"
+            and destination.jump_target in {header, repeat}
+        ):
+            view[index] = replace(item, jump_target=repeat)
+    return view
+
+
+def repeated_while_condition(
+    items, offsets, start, terminal, backedge, *, historical=False
+):
+    """Compare condition copies by operands and edges, ignoring encoding padding.
+
+    Relative jump arguments and EXTENDED_ARG counts change with body size. An
+    internal short-circuit edge must still address the corresponding instruction;
+    an external edge must address exactly the same exit in both copies.
+    """
+    padding = {"EXTENDED_ARG", "NOT_TAKEN"}
+    first_end = offsets[terminal.offset]
+    first = [i for i in items[start:first_end] if i.opname not in padding]
+    last = backedge if historical else backedge - 1
+    while last >= 0 and items[last].opname in padding:
+        last -= 1
+    expected_op = items[first_end].opname
+    if historical:
+        expected_op = {
+            "POP_JUMP_IF_FALSE": "POP_JUMP_IF_TRUE",
+            "POP_JUMP_IF_TRUE": "POP_JUMP_IF_FALSE",
+            "POP_JUMP_IF_NONE": "POP_JUMP_IF_NOT_NONE",
+            "POP_JUMP_IF_NOT_NONE": "POP_JUMP_IF_NONE",
+        }.get(expected_op)
+    expected_exit = items[first_end + 1 if historical else backedge + 1].offset
+    if (
+        not first
+        or last < 0
+        or items[last].opname != expected_op
+        or items[last].jump_target != expected_exit
+    ):
+        return None
+    cursor, positions = last, []
+    while cursor > first_end and len(positions) < len(first):
+        cursor -= 1
+        if items[cursor].opname not in padding:
+            positions.append(cursor)
+    if len(positions) != len(first):
+        return None
+    repeat_start = positions[-1]
+    while repeat_start > first_end + 1 and items[repeat_start - 1].opname in padding:
+        repeat_start -= 1
+    second = [items[i] for i in reversed(positions)]
+
+    def signatures(body, branch):
+        local = {item.offset: index for index, item in enumerate(body + [branch])}
+        return [
+            (
+                item.opname,
+                ("local", local[item.jump_target])
+                if item.jump_target in local
+                else ("exit", item.jump_target),
+            )
+            if item.jump_target is not None
+            else (item.opname, item.arg)
+            for item in body
+        ]
+
+    if signatures(first, items[first_end]) != signatures(second, items[last]):
+        return None
+    return repeat_start
+
+
+def iterator_return_cleanup(items, begin, end):
+    """Match all live iterator slots beneath a returned expression."""
+    width = 3 if sys.version_info[:2] >= (3, 15) else 2
+    cursor, count = begin, 0
+    while cursor + width < end:
+        item = items[cursor]
+        if not (
+            item.opname == "ROT_TWO"
+            and width == 2
+            or item.opname == "SWAP"
+            and item.arg == width
+        ) or any(i.opname != "POP_TOP" for i in items[cursor + 1 : cursor + width]):
+            break
+        cursor += width
+        count += 1
+    if not count or cursor >= end or items[cursor].opname != "RETURN_VALUE":
+        return None
+    active = sum(
+        item.opname == "FOR_ITER"
+        and item.offset < items[begin].offset < item.jump_target
+        for item in items[:begin]
+    )
+    return cursor if active == count else None
 
 
 def normal_for_exit(instructions, stop: int, end: int) -> int:
@@ -14,7 +215,9 @@ def normal_for_exit(instructions, stop: int, end: int) -> int:
     )
 
 
-def for_break_regions(instructions, offsets, start: int, stop: int, end: int):
+def for_break_regions(
+    instructions, offsets, start: int, stop: int, end: int, *, outer_loop_head=None
+):
     """Map proven iterator-cleanup exits to break; retain a separate else region.
 
     Only exact duplicated instruction tails or explicit forward exits are accepted.
@@ -43,20 +246,9 @@ def for_break_regions(instructions, offsets, start: int, stop: int, end: int):
         ):
             # A return value remains above the iterator. Its disposal cannot
             # become a break merely because RETURN_VALUE also occurs later.
-            width = (
-                instructions[index - 1].arg
-                if instructions[index - 1].opname == "SWAP"
-                else 2
-            )
-            if (
-                index + width - 1 < stop
-                and all(
-                    i.opname == "POP_TOP"
-                    for i in instructions[index : index + width - 1]
-                )
-                and instructions[index + width - 1].opname == "RETURN_VALUE"
-            ):
-                index += width - 1
+            returned = iterator_return_cleanup(instructions, index - 1, stop)
+            if returned is not None:
+                index = returned + 1
                 continue
             index += 1
             continue
@@ -66,11 +258,32 @@ def for_break_regions(instructions, offsets, start: int, stop: int, end: int):
         if cleanup_end >= stop:
             break
         following = instructions[cleanup_end]
+        if (
+            following.opname == "JUMP_BACKWARD"
+            and following.jump_target == outer_loop_head
+        ):
+            owner = offsets.get(outer_loop_head)
+            if (
+                owner is not None
+                and instructions[owner].opname == "FOR_ITER"
+                and (
+                    offsets.get(instructions[owner].jump_target) == end
+                    or sys.version_info[:2] < (3, 12)
+                    and offsets.get(instructions[owner].jump_target) == end + 1
+                    and end < len(instructions)
+                    and instructions[end].opname == "JUMP_BACKWARD"
+                    and instructions[end].jump_target == outer_loop_head
+                )
+            ):
+                breaks[index] = cleanup_end + 1
+                joins.add(end)
+                index = cleanup_end + 1
+                continue
         if following.opname == "JUMP_FORWARD":
             join = offsets.get(following.jump_target)
             if (
                 join is not None
-                and normal_for_exit(instructions, stop, end) <= join < end
+                and normal_for_exit(instructions, stop, end) <= join <= end
             ):
                 breaks[index] = cleanup_end + 1
                 joins.add(join)
@@ -120,13 +333,25 @@ def for_break_regions(instructions, offsets, start: int, stop: int, end: int):
 
 
 def while_break_regions(
-    instructions, offsets, start: int, stop: int, exit_index: int, end: int
+    instructions,
+    offsets,
+    start: int,
+    stop: int,
+    exit_index: int,
+    end: int,
+    *,
+    conditional=False,
 ):
     """Recognize direct exits and NOP-marked duplicated return tails in while."""
     breaks = {}
     joins = set()
     for index in range(start, stop):
         item = instructions[index]
+        if conditional and item.opname.startswith("POP_JUMP"):
+            join = offsets.get(item.jump_target)
+            if join is not None and exit_index <= join < end:
+                breaks[index] = index + 1
+                joins.add(join)
         if (
             item.opname == "RETURN_CONST"
             and item.argval is None

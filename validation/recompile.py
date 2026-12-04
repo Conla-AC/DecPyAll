@@ -6,6 +6,7 @@ import struct
 import sys
 import types
 
+from pydecall.core.compat import zip
 from pydecall.core.errors import DecompilationError
 
 
@@ -61,17 +62,52 @@ def verify(original: types.CodeType, source: str) -> bool:
 
 
 def verified_source(original: types.CodeType, source: str) -> str | None:
-    """Repair bounded historical else layouts only after an exact mismatch."""
-    if verify(original, source):
+    """Repair bounded source layouts only after an exact mismatch."""
+    rebuilt = compile(source, original.co_filename, "exec", dont_inherit=True)
+    if fingerprint(original) == fingerprint(rebuilt):
         return source
-    if sys.version_info[:2] >= (3, 12):
-        return None
-    from pydecall.backends.legacy_layout import flatten_else_candidates
+    from pydecall.validation.source_candidates import (
+        hoisted_return_candidates,
+        terminal_continue_candidate,
+    )
 
-    for candidate in flatten_else_candidates(source):
+    continued = terminal_continue_candidate(source)
+    if continued is not None and verify(original, continued):
+        return continued
+
+    def mismatched_scopes(first, second):
+        left = [value for value in first.co_consts if isinstance(value, types.CodeType)]
+        right = [
+            value for value in second.co_consts if isinstance(value, types.CodeType)
+        ]
+        scopes = set()
+        if len(left) == len(right):
+            for a, b in zip(left, right, strict=True):
+                if a.co_name == b.co_name and fingerprint(a) != fingerprint(b):
+                    scopes.update(mismatched_scopes(a, b))
+        return scopes or {first.co_name}
+
+    for candidate in hoisted_return_candidates(
+        source, mismatched_scopes(original, rebuilt)
+    ):
+        if sys.version_info[:2] >= (3, 13):
+            from pydecall.backends.class_regions import align_class_lines
+
+            candidate = align_class_lines(candidate, original)
         try:
             if verify(original, candidate):
                 return candidate
         except (SyntaxError, ValueError):
             continue
+    if sys.version_info[:2] >= (3, 12):
+        return None
+    from pydecall.backends.legacy_layout import flatten_else_candidates
+
+    for base in [source] + ([continued] if continued is not None else []):
+        for candidate in flatten_else_candidates(base):
+            try:
+                if verify(original, candidate):
+                    return candidate
+            except (SyntaxError, ValueError):
+                continue
     return None

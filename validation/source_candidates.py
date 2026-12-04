@@ -1,0 +1,145 @@
+"""Bounded source repairs for compiler-inlined terminal continuations."""
+
+from __future__ import annotations
+
+import ast
+import copy
+
+
+def terminal_continue_candidate(source):
+    """Remove explicit continues only from the final paths of a loop suite.
+
+    Old compilers distinguish explicit continue from falling through the loop's
+    final if statement. Keep source text intact for Python 3.8, which has no
+    ast.unparse. Never cross a with, try or inner-loop boundary.
+    """
+    if len(source) > 1024 * 1024:
+        return None
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, RecursionError):
+        return None
+    lines = source.splitlines(keepends=True)
+    changes = {}
+
+    def visit_tail(block):
+        if not block:
+            return
+        node = block[-1]
+        if isinstance(node, ast.Continue):
+            row = node.lineno - 1
+            if lines[row].strip() == "continue":
+                changes[row] = (
+                    " " * node.col_offset + "pass\n" if len(block) == 1 else ""
+                )
+        elif isinstance(node, ast.If):
+            visit_tail(node.body)
+            visit_tail(node.orelse)
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.While, ast.For, ast.AsyncFor)):
+            visit_tail(node.body)
+    if not changes:
+        return None
+    for row, replacement in changes.items():
+        lines[row] = replacement
+    return "".join(lines)
+
+
+def _parents(tree):
+    result = {}
+    for parent in ast.walk(tree):
+        for field, value in ast.iter_fields(parent):
+            if isinstance(value, list):
+                for child in value:
+                    if isinstance(child, ast.AST):
+                        result[child] = parent, field
+            elif isinstance(value, ast.AST):
+                result[value] = parent, field
+    return result
+
+
+def _scope(node, parents):
+    while node in parents:
+        node, _ = parents[node]
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return node.name
+    return "<module>"
+
+
+def _terminal(block):
+    if not block:
+        return False
+    tail = block[-1]
+    return isinstance(tail, (ast.Return, ast.Raise)) or (
+        isinstance(tail, ast.If) and _terminal(tail.body) and _terminal(tail.orelse)
+    )
+
+
+def _can_float(node, parents):
+    if node not in parents:
+        return False
+    parent, branch = parents[node]
+    if not isinstance(parent, ast.If) or branch not in {"body", "orelse"}:
+        return False
+    selected = getattr(parent, branch)
+    alternate = parent.orelse if branch == "body" else parent.body
+    return selected[-1] is node and _terminal(alternate)
+
+
+def hoisted_return_candidates(source, scopes, *, limit=12):
+    """Float a return only past if arms whose other path already terminates.
+
+    No loop, try, with, handler or function boundary is crossed. Every candidate
+    is tentative until raw target bytecode, names and constants match in full.
+    """
+    if not hasattr(ast, "unparse") or len(source) > 1024 * 1024:
+        return
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, RecursionError):
+        return
+    parents = _parents(tree)
+    nodes = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Return)
+        and _scope(node, parents) in scopes
+        and _can_float(node, parents)
+    ]
+    nodes.sort(key=lambda node: (node.lineno, node.col_offset))
+    emitted = set()
+    for original in nodes:
+        if len(emitted) >= limit:
+            break
+        candidate_tree = copy.deepcopy(tree)
+        positions = _parents(candidate_tree)
+        selected = next(
+            node
+            for node in ast.walk(candidate_tree)
+            if isinstance(node, ast.Return)
+            and (node.lineno, node.col_offset) == (original.lineno, original.col_offset)
+        )
+        parent, branch = positions[selected]
+        while isinstance(parent, ast.If):
+            body = getattr(parent, branch)
+            alternate = parent.orelse if branch == "body" else parent.body
+            if (
+                body[-1] is not selected
+                or not _terminal(alternate)
+                or parent not in positions
+            ):
+                break
+            owner, field = positions[parent]
+            containing = getattr(owner, field)
+            if not isinstance(containing, list):
+                break
+            body.pop()
+            if not body:
+                body.append(ast.Pass())
+            containing.insert(containing.index(parent) + 1, selected)
+            parent, branch = owner, field
+        candidate = ast.unparse(ast.fix_missing_locations(candidate_tree)) + "\n"
+        if candidate not in emitted:
+            emitted.add(candidate)
+            yield candidate
