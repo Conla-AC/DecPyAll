@@ -5,6 +5,7 @@ import struct
 from functools import lru_cache
 
 from pydecall.core.errors import DecompilationError
+from pydecall.core.legacy_dependencies import ensure_legacy_dependencies
 
 
 @lru_cache(maxsize=1)
@@ -84,6 +85,7 @@ def load_legacy_bytes(data):
     from pydecall.frontend.headers import inspect_header
 
     header = inspect_header(data)
+    ensure_legacy_dependencies()
     early = all(version < (1, 3) for version in header.versions)
     if not early and data[:4] != b"\x87\xc6\r\n":
         from xdis.load import load_module_from_file_object

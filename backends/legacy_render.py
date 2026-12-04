@@ -4,12 +4,12 @@ import copy
 import io
 import sys
 import types
-from contextlib import redirect_stdout
 from functools import lru_cache
 
 from pydecall.backends.legacy_complex import ComplexLiteral, complex_literal
 from pydecall.backends.legacy_docstrings import restore_docstring_literals
 from pydecall.core.errors import DecompilationError
+from pydecall.core.legacy_dependencies import ensure_legacy_dependencies
 
 
 class _ByteLiteral(str):
@@ -47,6 +47,7 @@ def _unicode_literal_type():
 
 def render_copy(value, version, memo=None, constants=(), index=None):
     """Copy code/constant containers; preserve their target literal spelling."""
+    ensure_legacy_dependencies()
     from xdis.cross_types import LongTypeForPython3, UnicodeForPython3
 
     if memo is None:
@@ -132,6 +133,7 @@ def render_copy(value, version, memo=None, constants=(), index=None):
 
 @lru_cache(maxsize=1)
 def _deparser():
+    ensure_legacy_dependencies()
     from uncompyle6.scanner import get_scanner
     from uncompyle6.semantics.pysource import code_deparse
 
@@ -139,7 +141,14 @@ def _deparser():
         scanner = get_scanner(version, **options)
         token_type, opc = scanner.Token, scanner.opc
 
-        class TargetToken(token_type):
+        class TargetTokenType(type(token_type)):
+            def __instancecheck__(cls, value):
+                # Parser reductions also create base tokens. Preserve the
+                # dependency's recognition checks while injecting constructors
+                # with the target opcode table in this private namespace.
+                return isinstance(value, token_type)
+
+        class TargetToken(token_type, metaclass=TargetTokenType):
             def __init__(self, *args, **kwargs):
                 if len(args) < 8 and kwargs.get("opc") is None:
                     kwargs["opc"] = opc
@@ -228,6 +237,7 @@ def _deparser():
 
 @lru_cache(maxsize=1)
 def _walker_type():
+    ensure_legacy_dependencies()
     from uncompyle6.semantics.pysource import SourceWalker
     from uncompyle6.util import better_repr
 
@@ -291,6 +301,30 @@ def _walker_type():
 
                 self.p.addRule("lambda_body ::= LOAD_LAMBDA BUILD_FUNCTION", nop_func)
                 self.p.addRule("args ::= UNPACK_ARG", nop_func)
+                self.p.addRule("args_store ::= STORE_NAME*", nop_func)
+                self.p.addRule(
+                    "mkfunc ::= expr LOAD_CODE BUILD_FUNCTION SET_FUNC_ARGS", nop_func
+                )
+                self.p.addRule(
+                    "lambda_body ::= expr LOAD_LAMBDA BUILD_FUNCTION SET_FUNC_ARGS",
+                    nop_func,
+                )
+            if version <= (2, 1):
+                self.TABLE_DIRECT["importmultiple"] = ("%|import %c%c\n", 2, 3)
+                self.TABLE_DIRECT["imports_cont"] = ("%C", (0, sys.maxsize, ""))
+            if version == (3, 0):
+                from uncompyle6.parser import nop_func
+
+                self.p.addRule(
+                    "dict_comp_iter ::= expr jmp_false dict_comp_iter "
+                    "JUMP_BACK COME_FROM POP_TOP",
+                    nop_func,
+                )
+                self.p.addRule(
+                    "dict_comp_iter ::= expr jmp_true dict_comp_iter "
+                    "JUMP_BACK COME_FROM POP_TOP",
+                    nop_func,
+                )
             bind_methods(self, scanner.Token, memo)
             bind_methods(self.treeTransform, scanner.Token, memo)
 
@@ -305,9 +339,138 @@ def _walker_type():
             else:
                 super().n_LOAD_CONST(node)
 
+        def make_function(
+            self, node, is_lambda, nested=1, code_node=None, annotate=None
+        ):
+            if self.version < (1, 3) and node[-1] == "SET_FUNC_ARGS":
+                from pydecall.backends.legacy_early_functions import (
+                    render_early_defaults,
+                )
+
+                return render_early_defaults(self, node, is_lambda, code_node)
+            function = scoped(SourceWalker.make_function, self.scanner.Token, {})
+            return function(self, node, is_lambda, nested, code_node, annotate)
+
+        def n_lambda_body(self, node):
+            if self.version < (1, 3) and node[-1] == "SET_FUNC_ARGS":
+                code_node = next(item for item in node if item == "LOAD_LAMBDA")
+                self.make_function(node, is_lambda=True, code_node=code_node)
+                self.prune()
+            super().n_lambda_body(node)
+
+        def n_alias(self, node):
+            if self.version <= (2, 1) and len(node) in {2, 3} and node[-1] == "store":
+                original, assigned = node[0].pattr, node[-1][0].pattr
+                self.write(original)
+                if assigned != original and not original.startswith(assigned + "."):
+                    self.write(" as ", assigned)
+                self.prune()
+            super().n_alias(node)
+
+        def n_slice2(self, node):
+            if len(node) == 3 and node[-1] == "BUILD_SLICE_2":
+                self.write_slice(node, 2)
+                self.prune()
+            self.default(node)
+
+        def n_slice3(self, node):
+            if len(node) == 4 and node[-1] == "BUILD_SLICE_3":
+                self.write_slice(node, 3)
+                self.prune()
+            self.default(node)
+
+        def n_build_slice3(self, node):
+            # An explicit None step still requires BUILD_SLICE_3. Omitting it
+            # changes executable bytes and stack size on 3.2 and later.
+            self.write_slice(node, 3)
+            self.prune()
+
+        def write_slice(self, node, count):
+            previous = self.prec
+            self.prec = 100
+            for index, item in enumerate(node[:count]):
+                if index:
+                    self.write(":")
+                if count == 3 and index == 2 or not item.isNone():
+                    self.preorder(item)
+            self.prec = previous
+
+        def n_tuple(self, node):
+            if any(
+                item == "expr"
+                and item[0].kind in {"slice2", "slice3"}
+                and item[0][-1].kind in {"BUILD_SLICE_2", "BUILD_SLICE_3"}
+                for item in node[:-1]
+            ):
+                previous = self.prec
+                self.prec = 100
+                self.template_engine(("%C", (0, len(node) - 1, ", ")), node)
+                self.prec = previous
+                if len(node) == 2:
+                    self.write(",")
+                self.prune()
+            super().n_tuple(node)
+
+        def n_list_for(self, node):
+            collection = node[0]
+            if collection == "expr_or_arg" and len(collection) == 1:
+                collection = collection[0]
+            if collection == "expr" and collection[0] == "get_iter":
+                copied = copy.copy(node)
+                copied[0] = collection[0][0]
+                node = copied
+            self.default(node)
+
+        def n_list_comp(self, node):
+            if self.version == (3, 0):
+                from pydecall.backends.legacy_comp30 import render_list30
+
+                render_list30(self, node)
+                self.prune()
+            super().n_list_comp(node)
+
+        def n_dict_comp(self, node):
+            if self.version == (3, 0):
+                from pydecall.backends.legacy_comp30 import render_dict30
+
+                render_dict30(self, node)
+                self.prune()
+            super().n_dict_comp(node)
+
+        def n_yield_from(self, node):
+            if (
+                self.version == (3, 3)
+                and node[0] == "expr"
+                and node[0][0] == "get_iter"
+            ):
+                self.template_engine(("yield from %c", (0, "expr")), node[0][0])
+                self.prune()
+            self.default(node)
+
         def build_ast(self, *args, **options):
             function = scoped(SourceWalker.build_ast, self.scanner.Token, {})
             tree = function(self, *args, **options)
+            if (2, 0) <= self.version <= (2, 6):
+                from uncompyle6.parsers.treenode import SyntaxTree
+
+                def restore_append_body(node):
+                    if not isinstance(node, SyntaxTree):
+                        return
+                    if (
+                        node == "lc_body"
+                        and len(node) in {3, 4}
+                        and node[0].kind in {"LOAD_FAST", "LOAD_NAME"}
+                        and node[1] == "expr"
+                        and (
+                            node[-1] == "LIST_APPEND"
+                            or (node[-2] == "CALL_FUNCTION_1" and node[-1] == "POP_TOP")
+                        )
+                    ):
+                        del node[0]
+                    for child in node:
+                        restore_append_body(child)
+
+                restore_append_body(tree)
             if self.version <= (1, 4) and tree == "stmts":
                 code = args[2] if len(args) > 2 else options.get("code")
                 constants = getattr(code, "co_consts", ())
@@ -337,7 +500,7 @@ def _walker_type():
                 if (
                     header.kind in {"args", "star_args", "varargs"}
                     and len(header) == 3
-                    and header[2] == "STORE_FAST"
+                    and header[2].kind in {"STORE_FAST", "STORE_NAME"}
                 ):
                     from uncompyle6.parsers.treenode import SyntaxTree
 
@@ -393,10 +556,7 @@ def render_legacy_source(
     code, version, *, timestamp=None, magic_int=None, source_size=None
 ):
     try:
-        # Older optional dependencies print diagnostics during their first
-        # import. Keep those diagnostics off the CLI's source/JSON stream.
-        with redirect_stdout(sys.stderr):
-            deparser = _deparser()
+        deparser = _deparser()
     except ImportError as exc:
         raise DecompilationError("Legacy rendering requires PyDecAll[legacy]") from exc
 
