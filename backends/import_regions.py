@@ -32,6 +32,22 @@ def render_import(items, start, end, level, fromlist):
         return "import " + name + suffix, cursor
     if type(fromlist) is not tuple or not fromlist:
         raise DecompilationError("Invalid from-import list")
+    if fromlist == ("*",):
+        if cursor >= end:
+            raise DecompilationError("Star-import operation is missing")
+        operation = items[cursor]
+        if operation.opname == "IMPORT_STAR":
+            cursor += 1
+        elif (
+            operation.opname == "CALL_INTRINSIC_1"
+            and operation.argrepr == "INTRINSIC_IMPORT_STAR"
+            and cursor + 1 < end
+            and items[cursor + 1].opname == "POP_TOP"
+        ):
+            cursor += 2
+        else:
+            raise DecompilationError("Star-import operation differs")
+        return "from " + "." * level + name + " import *", cursor
     bindings = []
     for symbol in fromlist:
         if (

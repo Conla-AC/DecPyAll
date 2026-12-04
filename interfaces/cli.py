@@ -43,6 +43,11 @@ def main() -> int:
     parser.add_argument(
         "--report", type=Path, help="Write per-file verification results as JSON"
     )
+    parser.add_argument(
+        "--python",
+        type=Path,
+        help="Use this trusted interpreter, including its exact patch release",
+    )
     args = parser.parse_args()
     if args.versions:
         print(json.dumps(compatibility(), indent=2))
@@ -50,6 +55,12 @@ def main() -> int:
     if not args.input:
         parser.error("provide a PYC file or directory")
     try:
+        if args.python:
+            from pydecall.validation.interpreters import probe_interpreter
+
+            identity = probe_interpreter(args.python)
+            major, minor = identity.release[:2]
+            os.environ[f"PYDECALL_PYTHON_{major}_{minor}"] = identity.executable
         paths = []
         seen = set()
         destinations = {}

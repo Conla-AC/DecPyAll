@@ -6,6 +6,7 @@ import subprocess
 import threading
 from pathlib import Path
 
+from pydecall.core.bootstrap import worker_arguments
 from pydecall.core.errors import DecompilationError
 from pydecall.frontend.pyc import MAX_INPUT_BYTES
 
@@ -14,20 +15,8 @@ MAX_RESPONSE_BYTES = 4 * MAX_INPUT_BYTES + 8192
 
 class _Worker:
     def __init__(self, executable: Path):
-        bootstrap = (
-            "import sys; sys.path.insert(0,sys.argv[1]); "
-            "from pydecall.interfaces.worker import serve; "
-            "raise SystemExit(serve())"
-        )
         self.process = subprocess.Popen(
-            [
-                str(executable),
-                "-I",
-                "-S",
-                "-c",
-                bootstrap,
-                str(Path(__file__).resolve().parents[2]),
-            ],
+            worker_arguments(executable, "serve"),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

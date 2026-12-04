@@ -8,6 +8,27 @@ PREFIX = "SOURCE_FOLDED_INT:"
 def annotate_integer_origins(code, instructions):
     constants = code.co_consts
     used = {item.arg for item in instructions if item.opname == "LOAD_CONST"}
+    retained = [
+        value
+        for index, value in enumerate(constants)
+        if type(value) is int and index not in used
+    ]
+    small = [item for item in instructions if item.opname == "LOAD_SMALL_INT"]
+    if (
+        len(retained) == len(small) == 1
+        and retained[0] != small[0].argval
+        and abs(retained[0]).bit_length() <= 128
+        and abs(small[0].argval - retained[0]) <= 255
+    ):
+        # New compilers retain an original integer operand even when replacing
+        # the result with LOAD_SMALL_INT. Rebuild one bounded candidate; the
+        # complete co_consts and code must still survive exact recompilation.
+        anchor, result = retained[0], small[0]
+        expression = f"({anchor} + {result.argval - anchor})"
+        return tuple(
+            replace(item, argrepr=PREFIX + expression) if item is result else item
+            for item in instructions
+        )
     retained_two = any(
         type(value) is int and value == 2 and index not in used
         for index, value in enumerate(constants)
