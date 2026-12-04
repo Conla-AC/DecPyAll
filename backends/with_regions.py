@@ -3,17 +3,23 @@
 import sys
 from dataclasses import replace
 
+from pydecall.backends.context_exits import (
+    find_exit_clone,
+    held_parent_exits,
+    normal_exit_end,
+)
 from pydecall.backends.exception_common import JUMPS, signature
 from pydecall.backends.loop_bindings import loop_binding
+from pydecall.backends.loop_regions import iterator_return_cleanup
 from pydecall.core.compat import zip
 from pydecall.core.errors import DecompilationError
 
 
-def render_with_region(items, entries, render):
+def render_with_region(items, entries, render, *, project=False):
     if sys.version_info[:2] == (3, 11):
         from pydecall.backends.historical_with import render_historical_with
 
-        return render_historical_with(items, entries, render)
+        return render_historical_with(items, entries, render, project=project)
     offsets = {item.offset: i for i, item in enumerate(items)}
     try:
         frames = [
@@ -30,7 +36,7 @@ def render_with_region(items, entries, render):
                 raise ValueError("Multiple context cleanup owners")
             for left, right in zip(ordered, ordered[1:], strict=False):
                 if left.end > right.start or any(
-                    item.opname != "NOT_TAKEN"
+                    item.opname not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
                     and not (
                         item.opname == "JUMP_BACKWARD"
                         and ordered[0].start <= item.jump_target < ordered[-1].end
@@ -46,7 +52,12 @@ def render_with_region(items, entries, render):
             raise ValueError("Requires one context region and unwind cleanup")
         primary, secondary = sorted(entries, key=lambda e: e.start)
         depth = 2 if sys.version_info[:2] >= (3, 14) else 1
-        if primary.depth != depth or secondary.depth != depth + 2:
+        if (
+            primary.depth < depth
+            or not project
+            and primary.depth != depth
+            or secondary.depth != primary.depth + 2
+        ):
             raise ValueError("Context exit callable stack depth differs")
         start, stop, handler = (
             offsets[v] for v in (primary.start, primary.end, primary.target)
@@ -120,11 +131,44 @@ def render_with_region(items, entries, render):
         if items[outside].opname != "POP_TOP":
             raise ValueError("Context normal exit result is not discarded")
         outside += 1
-        if returning and (
-            items[outside].opname != "RETURN_VALUE"
-            or any(item.opname not in padding for item in items[outside + 1 : handler])
-        ):
-            raise ValueError("Held return has unmodeled normal continuation")
+        parent_return = False
+        parent_terminal = None
+        iterator_return = None
+        loop_clones = ()
+        clone = None
+        if returning:
+            base = primary.depth - depth
+            active_iterators = sum(
+                item.opname == "FOR_ITER"
+                and item.offset < items[outside].offset < item.jump_target
+                for item in items[:outside]
+            )
+            base -= active_iterators * (2 if sys.version_info[:2] >= (3, 15) else 1)
+            if project:
+                iterator_return = iterator_return_cleanup(items, outside, handler)
+            if iterator_return is not None:
+                pass
+            elif (
+                project
+                and base > 0
+                and base % depth == 0
+                and items[outside].opname != "RETURN_VALUE"
+            ):
+                parent_terminal = held_parent_exits(
+                    items, outside, handler, depth, base // depth
+                )
+                parent_return = True
+            else:
+                if items[outside].opname != "RETURN_VALUE":
+                    raise ValueError("Held return is not followed by a return")
+                cursor = outside + 1
+                while cursor < handler and items[cursor].opname in padding:
+                    cursor += 1
+                if cursor < handler:
+                    after_clone = normal_exit_end(
+                        items, cursor, depth, asynchronous=asynchronous
+                    )
+                    clone = (cursor, after_clone)
         if (
             items[handler].opname != "PUSH_EXC_INFO"
             or items[handler + 1].opname != "WITH_EXCEPT_START"
@@ -156,18 +200,117 @@ def render_with_region(items, entries, render):
             ("RERAISE", 1),
         ]:
             raise ValueError("Context unwind trailer differs")
-        tail = items[suppress + len(expected) : cleanup]
+        tail = [
+            item
+            for item in items[suppress + len(expected) : cleanup]
+            if item.opname not in padding
+        ]
+        normal_cursor = outside
+        while normal_cursor < handler and items[normal_cursor].opname in padding:
+            normal_cursor += 1
         fallback = None
-        if returning:
+        shared_fallback = False
+        if iterator_return is not None:
+            jumps = [item for item in tail if item.opname not in padding]
+            heads = [
+                item
+                for item in items[:outside]
+                if item.opname == "FOR_ITER"
+                and item.offset < items[outside].offset < item.jump_target
+            ]
             if (
-                not tail
-                or tail[-1].opname not in {"RETURN_CONST", "RETURN_VALUE"}
-                or any(i.jump_target is not None for i in tail)
+                len(jumps) != 1
+                or jumps[0].opname not in JUMPS
+                or not heads
+                or jumps[0].jump_target != heads[-1].offset
             ):
-                raise ValueError("Suppressed held return has unmodeled continuation")
-            fallback = tuple(render(items, suppress + len(expected), cleanup))
+                raise ValueError("Suppressed iterator return has another owner")
+        elif parent_return:
+            jumps = [item for item in tail if item.opname not in padding]
+            if len(jumps) != 1 or jumps[0].opname not in JUMPS:
+                raise ValueError("Suppressed parent return has no proven continuation")
+            cursor = offsets[jumps[0].jump_target]
+            if cursor < cleanup + 3:
+                raise ValueError("Suppressed parent return enters its own cleanup")
+            while items[cursor].opname in padding:
+                cursor += 1
+            normal_exit_end(items, cursor, depth)
+            from pydecall.backends.context_loop_exits import parent_loop_exit_ranges
+
+            heads = [
+                i
+                for i in items[:outside]
+                if i.opname == "FOR_ITER"
+                and i.offset < items[outside].offset < i.jump_target
+            ]
+            clone = find_exit_clone(
+                items,
+                offsets,
+                parent_terminal + 1,
+                handler,
+                depth,
+                asynchronous,
+                cursor,
+            )
+            prefix_end = clone[0] if clone else handler
+            if not heads and any(
+                i.opname not in padding for i in items[parent_terminal + 1 : prefix_end]
+            ):
+                raise ValueError("Parent held return has an unexplained continuation")
+            loop_clones = parent_loop_exit_ranges(
+                items,
+                offsets,
+                cursor,
+                depth,
+                base // depth,
+                heads[-1].offset if heads else None,
+            )
+        elif returning:
+            significant = [i for i in tail if i.opname not in padding]
+            if len(significant) == 1 and significant[0].opname in JUMPS:
+                target = offsets[significant[0].jump_target]
+                if target < cleanup + 3 or any(
+                    i.opname not in padding for i in items[cleanup + 3 : target]
+                ):
+                    raise ValueError("Shared suppressed return enters another region")
+                shared_fallback = True
+            else:
+                if (
+                    not tail
+                    or tail[-1].opname not in {"RETURN_CONST", "RETURN_VALUE"}
+                    or any(i.jump_target is not None for i in tail)
+                ):
+                    raise ValueError(
+                        "Suppressed held return has unmodeled continuation"
+                    )
+                fallback = tuple(render(items, suppress + len(expected), cleanup))
+            copied_tail = (
+                [i for i in items[clone[1] : handler] if i.opname not in padding]
+                if clone
+                else []
+            )
+            same_jump = (
+                len(copied_tail) == len(significant) == 1
+                and copied_tail[0].opname in JUMPS
+                and significant[0].opname in JUMPS
+                and copied_tail[0].jump_target == significant[0].jump_target
+            )
+            if clone is not None and (
+                not same_jump
+                and [signature(i) for i in copied_tail]
+                != [signature(i) for i in significant]
+            ):
+                raise ValueError(
+                    "Parent fallthrough exit clone has another continuation"
+                )
         elif len(tail) == 1 and tail[0].opname in JUMPS:
-            if offsets[tail[0].jump_target] != outside:
+            if offsets[tail[0].jump_target] != outside and not (
+                items[normal_cursor].opname in JUMPS
+                and items[normal_cursor].jump_target == tail[0].jump_target
+                and items[normal_cursor].stack_fallthrough
+                == tail[0].stack_fallthrough
+                == 0
+            ):
                 raise ValueError("Suppressed exit has another continuation")
         else:
             keys = [signature(i) for i in tail if i.opname not in padding]
@@ -195,12 +338,25 @@ def render_with_region(items, entries, render):
             opname="SOURCE_ASYNC_WITH" if asynchronous else "SOURCE_WITH",
             argval=(alias, source),
         )
-        if returning:
+        if returning and not parent_return and iterator_return is None:
             projected[outside] = replace(
-                projected[outside], opname="SOURCE_BLOCK", argval=fallback
+                projected[outside],
+                opname="NOP" if shared_fallback else "SOURCE_BLOCK",
+                argval=fallback,
             )
+        if clone is not None:
+            for i in range(clone[0], handler):
+                projected[i] = replace(projected[i], opname="NOP", jump_target=None)
+        if iterator_return is not None:
+            for i in range(outside, iterator_return + 1):
+                projected[i] = replace(projected[i], opname="NOP", jump_target=None)
+        for begin, finish in loop_clones:
+            for i in range(begin, finish):
+                projected[i] = replace(projected[i], opname="NOP", jump_target=None)
         for i in range(handler, cleanup + 3):
             projected[i] = replace(projected[i], opname="NOP", jump_target=None)
-        return render(tuple(projected), 0, len(projected))
+        return (
+            tuple(projected) if project else render(tuple(projected), 0, len(projected))
+        )
     except (ValueError, KeyError, IndexError) as exc:
         raise DecompilationError(f"With region not implemented: {exc}") from exc

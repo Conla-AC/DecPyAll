@@ -646,6 +646,8 @@ def _render(
                     module=module,
                     private_class=private_class,
                     tail_return=tail_return,
+                    loop_head=loop_head,
+                    loop_breaks=loop_breaks,
                 ),
             )
             manager = stack.pop()
@@ -1062,6 +1064,10 @@ def _render(
         elif op == "GET_ITER":
             stack.append(_Iterator(stack.pop()))
         elif op == "FOR_ITER":
+            header = offsets[instruction.offset]
+            while header > 0 and instructions[header - 1].opname == "EXTENDED_ARG":
+                header -= 1
+            header_offset = instructions[header].offset
             iterator = stack.pop()
             if not isinstance(iterator, _Iterator) or stack:
                 raise DecompilationError("Unsupported iterator stack layout")
@@ -1093,7 +1099,7 @@ def _render(
                 sys.version_info[:2] < (3, 12)
                 and not breaks
                 and view[stop - 1].opname == "JUMP_BACKWARD"
-                and view[stop - 1].jump_target == instruction.offset
+                and view[stop - 1].jump_target == header_offset
             ):
                 body_end -= 1
             body = _render(
@@ -1103,7 +1109,7 @@ def _render(
                 body_end,
                 module=module,
                 private_class=private_class,
-                loop_head=instruction.offset,
+                loop_head=header_offset,
                 loop_breaks=breaks,
             )
             lines.append(f"for {target_name} in {iterator.source}:\n" + _block(body))

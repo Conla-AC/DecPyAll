@@ -15,8 +15,17 @@ def render_exception_region(instructions, entries, render):
     requires exact exception-table recompilation in the public pipeline.
     """
     if any(item.opname == "WITH_EXCEPT_START" for item in instructions):
+        from pydecall.backends.context_composition import project_context_leaf
         from pydecall.backends.with_regions import render_with_region
 
+        leaf = project_context_leaf(instructions, entries, render)
+        if leaf is not None:
+            projected, remaining = leaf
+            return (
+                render_exception_region(projected, remaining, render)
+                if remaining
+                else render(projected, 0, len(projected))
+            )
         return render_with_region(instructions, entries, render)
     if any(item.opname == "LOAD_FAST_AND_CLEAR" for item in instructions):
         from pydecall.backends.comprehension_regions import (

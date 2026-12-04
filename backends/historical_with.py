@@ -2,29 +2,38 @@
 
 from dataclasses import replace
 
+from pydecall.backends.context_exits import (
+    find_exit_clone,
+    held_parent_exits,
+    normal_exit_end,
+)
 from pydecall.backends.exception_common import JUMPS, signature
 from pydecall.backends.loop_bindings import loop_binding
+from pydecall.backends.loop_regions import iterator_return_cleanup
 from pydecall.core.compat import zip
 from pydecall.core.errors import DecompilationError
 
 
-def render_historical_with(items, entries, render):
+def render_historical_with(items, entries, render, *, project=False):
     offsets = {item.offset: index for index, item in enumerate(items)}
     padding = {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
     try:
         if not entries or not all(edge.lasti for edge in entries):
             raise ValueError("Nested user context handlers are not modeled")
+        level = min(edge.depth for edge in entries)
+        if level < 1 or not project and level != 1:
+            raise ValueError("Historical context stack owner differs")
         primary = sorted(
-            (edge for edge in entries if edge.depth == 1), key=lambda e: e.start
+            (edge for edge in entries if edge.depth == level), key=lambda e: e.start
         )
-        secondary = [edge for edge in entries if edge.depth == 3]
+        secondary = [edge for edge in entries if edge.depth == level + 2]
         if not primary or len(secondary) != 2 or len(primary) + 2 != len(entries):
             raise ValueError("Historical context protection depths differ")
         if len({edge.target for edge in primary}) != 1:
             raise ValueError("Historical context cleanup owners differ")
         for left, right in zip(primary, primary[1:], strict=False):
             if left.end > right.start or any(
-                item.opname != "NOT_TAKEN"
+                item.opname not in padding
                 and not (
                     item.opname == "JUMP_BACKWARD"
                     and primary[0].start <= item.jump_target < primary[-1].end
@@ -78,11 +87,45 @@ def render_historical_with(items, entries, render):
         if items[outside].opname != "POP_TOP":
             raise ValueError("Historical exit result is not discarded")
         outside += 1
-        if returning and (
-            items[outside].opname != "RETURN_VALUE"
-            or any(i.opname not in padding for i in items[outside + 1 : handler])
-        ):
-            raise ValueError("Historical held-return continuation differs")
+        parent_return = False
+        parent_terminal = None
+        iterator_return = None
+        loop_clones = ()
+        clone = None
+        if returning:
+            parent_levels = (
+                level
+                - 1
+                - sum(
+                    item.opname == "FOR_ITER"
+                    and item.offset < items[outside].offset < item.jump_target
+                    for item in items[:outside]
+                )
+            )
+            if project:
+                iterator_return = iterator_return_cleanup(items, outside, handler)
+            if iterator_return is not None:
+                pass
+            elif (
+                project
+                and parent_levels > 0
+                and items[outside].opname != "RETURN_VALUE"
+            ):
+                parent_terminal = held_parent_exits(
+                    items, outside, handler, 1, parent_levels
+                )
+                parent_return = True
+            else:
+                if items[outside].opname != "RETURN_VALUE":
+                    raise ValueError("Historical held-return continuation differs")
+                cursor = outside + 1
+                while cursor < handler and items[cursor].opname in padding:
+                    cursor += 1
+                if cursor < handler:
+                    clone = (
+                        cursor,
+                        normal_exit_end(items, cursor, 1, asynchronous=asynchronous),
+                    )
         if (
             items[handler].opname != "PUSH_EXC_INFO"
             or items[handler + 1].opname != "WITH_EXCEPT_START"
@@ -121,7 +164,62 @@ def render_historical_with(items, entries, render):
             raise ValueError("Historical context unwind intervals differ")
         normal_tail = [i for i in items[outside:handler] if i.opname not in padding]
         fallback_source = None
-        if returning:
+        if iterator_return is not None:
+            target = suppress + 4
+            while items[target].opname in padding:
+                target += 1
+            heads = [
+                item
+                for item in items[:outside]
+                if item.opname == "FOR_ITER"
+                and item.offset < items[outside].offset < item.jump_target
+            ]
+            if (
+                not heads
+                or items[target].opname not in JUMPS
+                or items[target].jump_target != heads[-1].offset
+            ):
+                raise ValueError("Historical iterator suppression owner differs")
+            erased = list(range(anchor + 1, iterator_return + 1)) + list(
+                range(handler, suppress + 4)
+            )
+        elif parent_return:
+            cursor = suppress + 4
+            while items[cursor].opname in padding:
+                cursor += 1
+            normal_exit_end(items, cursor, 1)
+            from pydecall.backends.context_loop_exits import parent_loop_exit_ranges
+
+            heads = [
+                i
+                for i in items[:outside]
+                if i.opname == "FOR_ITER"
+                and i.offset < items[outside].offset < i.jump_target
+            ]
+            clone = find_exit_clone(
+                items, offsets, parent_terminal + 1, handler, 1, asynchronous, cursor
+            )
+            prefix_end = clone[0] if clone else handler
+            if not heads and any(
+                i.opname not in padding for i in items[parent_terminal + 1 : prefix_end]
+            ):
+                raise ValueError(
+                    "Historical parent return has an unexplained continuation"
+                )
+            loop_clones = parent_loop_exit_ranges(
+                items,
+                offsets,
+                cursor,
+                1,
+                parent_levels,
+                heads[-1].offset if heads else None,
+            )
+            erased = list(range(anchor + 1, outside)) + list(
+                range(handler, suppress + 4)
+            )
+            if clone is not None:
+                erased += list(range(clone[0], handler))
+        elif returning:
             fallback = [i for i in items[suppress + 4 :] if i.opname not in padding]
             if (
                 not fallback
@@ -130,7 +228,17 @@ def render_historical_with(items, entries, render):
             ):
                 raise ValueError("Historical suppressed return tail differs")
             fallback_source = tuple(render(items, suppress + 4, len(items)))
+            if clone is not None:
+                tail = [i for i in items[clone[1] : handler] if i.opname not in padding]
+                if not (
+                    len(tail) == 1
+                    and tail[0].opname in JUMPS
+                    and offsets[tail[0].jump_target] == suppress + 4
+                ) and [signature(i) for i in tail] != [signature(i) for i in fallback]:
+                    raise ValueError("Historical parent exit clone differs")
             erased = list(range(anchor + 1, outside)) + list(range(handler, len(items)))
+            if clone is not None:
+                erased += list(range(clone[0], handler))
         elif len(normal_tail) == 1 and normal_tail[0].opname in JUMPS:
             join = offsets[normal_tail[0].jump_target]
             if join < suppress + 4 or any(
@@ -159,6 +267,15 @@ def render_historical_with(items, entries, render):
             projected[index] = replace(
                 projected[index], opname="NOP", arg=None, argval=None, jump_target=None
             )
+        for begin, finish in loop_clones:
+            for index in range(begin, finish):
+                projected[index] = replace(
+                    projected[index],
+                    opname="NOP",
+                    arg=None,
+                    argval=None,
+                    jump_target=None,
+                )
         projected[anchor] = replace(
             projected[anchor],
             opname="SOURCE_ASYNC_WITH" if asynchronous else "SOURCE_WITH",
@@ -166,7 +283,7 @@ def render_historical_with(items, entries, render):
             argval=(alias, source),
             jump_target=None,
         )
-        if returning:
+        if returning and not parent_return and iterator_return is None:
             projected[outside] = replace(
                 projected[outside],
                 opname="SOURCE_BLOCK",
@@ -174,7 +291,9 @@ def render_historical_with(items, entries, render):
                 argval=fallback_source,
                 jump_target=None,
             )
-        return render(tuple(projected), 0, len(projected))
+        return (
+            tuple(projected) if project else render(tuple(projected), 0, len(projected))
+        )
     except (ValueError, KeyError, IndexError) as exc:
         raise DecompilationError(
             f"Historical context region not implemented: {exc}"

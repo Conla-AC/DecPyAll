@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from pydecall.backends.exception_common import JUMPS, signature
 from pydecall.backends.loop_bindings import loop_binding
+from pydecall.backends.loop_regions import iterator_return_cleanup
 from pydecall.core.errors import DecompilationError
 
 PADDING = {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
@@ -71,6 +72,7 @@ def render_block_with(items, start, end, render):
         if returning:
             cursor += 1
         continuation = ()
+        body_stop = pop
         if version == (3, 8):
             if items[cursor].opname != "BEGIN_FINALLY":
                 raise ValueError("Historical context exit reason differs")
@@ -79,8 +81,40 @@ def render_block_with(items, start, end, render):
                 cursor = _cleanup_38(
                     items, cursor, handler, asynchronous, "POP_FINALLY"
                 )
-                if items[cursor].opname != "RETURN_VALUE" or cursor + 1 != handler:
-                    raise ValueError("Historical held return differs")
+                while items[cursor].opname in PADDING:
+                    cursor += 1
+                if items[cursor].opname != "RETURN_VALUE":
+                    returned = iterator_return_cleanup(items, cursor, handler)
+                    if returned is None:
+                        raise ValueError("Historical held return differs")
+                    cursor = returned
+                if cursor + 1 != handler:
+                    from pydecall.backends.legacy_context_exits import (
+                        project_parent_block_exits,
+                    )
+
+                    copies = [pop] + [
+                        i
+                        for i in range(cursor + 1, handler)
+                        if items[i].opname == "POP_BLOCK"
+                    ]
+                    from pydecall.backends.legacy_block_owners import block_pop_owners
+
+                    owners = block_pop_owners(items)
+                    copies = [i for i in copies if owners.get(i) == {setup}]
+                    view = project_parent_block_exits(
+                        items,
+                        view,
+                        copies,
+                        handler,
+                        0,
+                        setup,
+                        version,
+                        asynchronous,
+                        _await,
+                        _cleanup_38,
+                    )
+                    body_stop = handler
             elif cursor != handler:
                 raise ValueError("Historical fallthrough cleanup owner differs")
             join = _cleanup_38(items, handler, end, asynchronous, "END_FINALLY")
@@ -117,12 +151,33 @@ def render_block_with(items, start, end, render):
             ):
                 raise ValueError("Block suppression or reraise cleanup differs")
             join = suppress + 5
-            normal_tail = items[outside:handler]
+            normal_tail = [i for i in items[outside:handler] if i.opname not in PADDING]
             copies = [pop] + [
                 i for i in range(outside, handler) if items[i].opname == "POP_BLOCK"
             ]
-            if len(copies) > 1:
-                if returning or version != (3, 10):
+            if len(copies) > 1 and returning:
+                from pydecall.backends.legacy_block_owners import block_pop_owners
+                from pydecall.backends.legacy_context_exits import (
+                    project_parent_block_exits,
+                )
+
+                owners = block_pop_owners(items)
+                copies = [i for i in copies if owners.get(i) == {setup}]
+                view = project_parent_block_exits(
+                    items,
+                    view,
+                    copies,
+                    handler,
+                    join,
+                    setup,
+                    version,
+                    asynchronous,
+                    _await,
+                    _cleanup_38,
+                )
+                body_stop = handler
+            elif len(copies) > 1:
+                if version != (3, 10):
                     raise ValueError("Distributed held-return cleanup is not modeled")
                 invocation = items[pop + 1 : outside]
                 shared = None
@@ -157,17 +212,31 @@ def render_block_with(items, start, end, render):
                 if [signature(i) for i in items[join : join + len(shared)]] != shared:
                     raise ValueError("Distributed block continuation is not shared")
             elif returning:
-                if len(normal_tail) != 1 or normal_tail[0].opname != "RETURN_VALUE":
+                returned = iterator_return_cleanup(items, outside, handler)
+                if (
+                    len(normal_tail) != 1 or normal_tail[0].opname != "RETURN_VALUE"
+                ) and not (
+                    returned is not None
+                    and all(i.opname in PADDING for i in items[returned + 1 : handler])
+                ):
                     raise ValueError("Block held-return continuation differs")
             elif len(normal_tail) == 1 and normal_tail[0].opname in JUMPS:
                 target = offsets[normal_tail[0].jump_target]
-                if target < join or any(
-                    i.opname not in PADDING for i in items[join:target]
-                ):
-                    raise ValueError("Block exit continuations do not join")
-                join = target
+                if target < join:
+                    if not (
+                        items[join].opname in JUMPS
+                        and items[join].jump_target == normal_tail[0].jump_target
+                        and items[join].stack_fallthrough
+                        == normal_tail[0].stack_fallthrough
+                        == 0
+                    ):
+                        raise ValueError("Block loop continuations differ")
+                else:
+                    if any(i.opname not in PADDING for i in items[join:target]):
+                        raise ValueError("Block exit continuations do not join")
+                    join = target
             else:
-                fallback = items[join:end]
+                fallback = [i for i in items[join:end] if i.opname not in PADDING]
                 if (
                     not normal_tail
                     or normal_tail[-1].opname not in {"RETURN_VALUE", "RETURN_CONST"}
@@ -180,7 +249,7 @@ def render_block_with(items, start, end, render):
                 join = end
         if not handler < join <= end:
             raise ValueError("Block context continuation escapes its region")
-        source = tuple(render(view, body, pop, tail_return=returning))
+        source = tuple(render(view, body, body_stop, tail_return=returning))
         return alias, source, asynchronous, continuation, join
     except (ValueError, KeyError, IndexError) as exc:
         raise DecompilationError(
