@@ -50,6 +50,14 @@ def render_exception_region(instructions, entries, render):
         if item.opname == "CHECK_EXC_MATCH"
     ]
     offsets = {item.offset: index for index, item in enumerate(instructions)}
+    from pydecall.backends.loop_handler_exits import project_loop_break_handler
+
+    try:
+        projected = project_loop_break_handler(instructions, entries, render)
+    except (ValueError, KeyError, IndexError, DecompilationError):
+        projected = None
+    if projected is not None:
+        return render(projected, 0, len(projected))
     from pydecall.backends.post_handler_regions import project_post_handler_join
 
     try:

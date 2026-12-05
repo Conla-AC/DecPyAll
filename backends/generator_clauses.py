@@ -9,7 +9,9 @@ _PADDING = {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
 _BACK = {"JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT"}
 
 
-def render_generator_clauses(items, offsets, heads, iterable, render, private_class):
+def render_generator_clauses(
+    items, offsets, heads, iterable, render, private_class, *, source_lines=None
+):
     loops = []
     view = items
     for head in heads:
@@ -90,13 +92,39 @@ def render_generator_clauses(items, offsets, heads, iterable, render, private_cl
             if items[index].opname.startswith("POP_JUMP")
         ]
         element, condition = body, ""
+        multiline = False
         if branches:
-            if len(branches) != 1:
-                raise ValueError("Compound generator filters not modeled")
+            if source_lines is not None:
+                header_line = source_lines.get(items[head].offset)
+                filter_line = source_lines.get(items[body].offset)
+                multiline = (
+                    header_line is not None
+                    and filter_line is not None
+                    and filter_line > header_line
+                )
             branch = branches[0]
             value = expression(body, branch)
-            op = items[branch].opname
-            destination = offsets[items[branch].jump_target]
+            terminal = items[branch]
+            if len(branches) > 1:
+                from pydecall.backends.boolean_regions import reduce_boolean_condition
+
+                value, terminal, _, _ = reduce_boolean_condition(
+                    view,
+                    offsets,
+                    branch + 1,
+                    finish,
+                    terminal,
+                    value,
+                    render,
+                    module=False,
+                )
+                branch = offsets[terminal.offset]
+                if branch != branches[-1]:
+                    raise ValueError("Unconsumed generator filter branches")
+            op = terminal.opname
+            destination = offsets[terminal.jump_target]
+            if source_lines is None:
+                multiline = destination == latches[level]
             jumping = {
                 "POP_JUMP_IF_TRUE": str(value),
                 "POP_JUMP_IF_FALSE": f"not ({value})",
@@ -130,7 +158,7 @@ def render_generator_clauses(items, offsets, heads, iterable, render, private_cl
             + target
             + " in "
             + str(iterable)
-            + (" if " + condition if condition else "")
+            + (("\nif " if multiline else " if ") + condition if condition else "")
         )
         iterable = expression(element, finish)
     after = normal_for_exit(items, loops[0][1], len(items))

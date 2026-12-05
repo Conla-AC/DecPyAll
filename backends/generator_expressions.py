@@ -1,5 +1,6 @@
 """Validate a synchronous generator-expression frame and its ordered clauses."""
 
+import dis
 import inspect
 import sys
 
@@ -41,7 +42,18 @@ def render_generator_expression(code, iterable, render, *, private_class=None):
         from pydecall.backends.generator_clauses import render_generator_clauses
 
         return render_generator_clauses(
-            items, offsets, heads, iterable, render, private_class
+            items,
+            offsets,
+            heads,
+            iterable,
+            render,
+            private_class,
+            source_lines={
+                i.offset: getattr(i.positions, "lineno", None)
+                for i in dis.get_instructions(code)
+            }
+            if sys.version_info[:2] >= (3, 11)
+            else None,
         )
     except (ValueError, KeyError, IndexError) as exc:
         raise DecompilationError(

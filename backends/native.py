@@ -412,6 +412,16 @@ def _translate(
             ),
         )
     if not module:
+        if (
+            code.co_flags & inspect.CO_GENERATOR
+            and not any(
+                i.opname in {"YIELD_VALUE", "SOURCE_YIELD_FROM", "YIELD_FROM"}
+                for i in instructions
+            )
+            and lines
+            and lines[-1].startswith("return")
+        ):
+            lines.append("yield")
         nonlocals = sorted(
             {
                 item.argval
@@ -702,6 +712,33 @@ def _render(
             and index < end
             and instructions[index].opname == "ROT_THREE"
         ):
+            if (
+                op in {"SWAP", "ROT_TWO"}
+                and len(stack) == 2
+                and (op == "ROT_TWO" or instruction.arg == 2)
+            ):
+                from pydecall.backends.assignment_regions import subscript_pair
+
+                pair = subscript_pair(
+                    instructions,
+                    index,
+                    end,
+                    lambda items, begin, finish: _render(
+                        items,
+                        offsets,
+                        begin,
+                        finish,
+                        module=module,
+                        private_class=private_class,
+                        expression_only=True,
+                    )[0],
+                )
+                if pair is not None:
+                    targets, index = pair
+                    left, right = stack
+                    stack.clear()
+                    lines.append(f"{targets[0]}, {targets[1]} = {left}, {right}")
+                    continue
             # A for-body is rendered without its live iterator. CPython removes
             # that iterator beneath a returned value with SWAP/POP_TOP.
             if len(stack) == 1 and op in {"SWAP", "ROT_TWO"}:

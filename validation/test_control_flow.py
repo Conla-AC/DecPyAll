@@ -13,6 +13,15 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_loop_join_roundtrips(self):
+        path = Path(__file__).resolve().parents[1] / "data/loop-join-fixtures.json"
+        for name, source in json.loads(path.read_text(encoding="utf-8"))[
+            "sources"
+        ].items():
+            with self.subTest(name=name):
+                code = compile(source, "fixture.py", "exec", dont_inherit=True)
+                self.assertIsNotNone(verified_source(code, translate(code)))
+
     def test_delegation_and_exception_continuations(self):
         path = Path(__file__).resolve().parents[1] / "data/delegation-fixtures.json"
         sources = json.loads(path.read_text(encoding="utf-8"))["sources"]
