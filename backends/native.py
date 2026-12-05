@@ -189,7 +189,25 @@ def _deferred_annotations(function, target):
         and rejected[1].arg == 1
     ):
         raise DecompilationError("Unknown deferred annotation rejection path")
-    lines = _render(items, offsets, body_start, len(items), module=False)
+    annotation_view = list(items)
+    for index in range(body_start, len(items)):
+        item = items[index]
+        if item.opname != "LOAD_FROM_DICT_OR_GLOBALS":
+            continue
+        if (
+            "__classdict__" not in function.code.co_freevars
+            or index <= body_start
+            or items[index - 1].opname != "LOAD_DEREF"
+            or items[index - 1].argval != "__classdict__"
+        ):
+            raise DecompilationError("Unproven deferred annotation namespace")
+        # Compiler-owned class-dictionary lookup is re-created by the enclosing
+        # class annotation syntax. Never evaluate the dictionary or annotation.
+        annotation_view[index - 1] = replace(items[index - 1], opname="NOP")
+        annotation_view[index] = replace(item, opname="LOAD_NAME", arg=None)
+    lines = _render(
+        tuple(annotation_view), offsets, body_start, len(items), module=False
+    )
     tree = ast.parse("def placeholder():\n" + _block(lines))
     body = tree.body[0].body
     if (
@@ -421,7 +439,15 @@ def _translate(
             and lines
             and lines[-1].startswith("return")
         ):
-            lines.append("yield")
+            used_constants = {i.arg for i in instructions if i.opname == "LOAD_CONST"}
+            retained_false = any(
+                value is False and type(value) is bool and index not in used_constants
+                for index, value in enumerate(code.co_consts)
+            )
+            if retained_false and lines == ["return None"]:
+                lines = ["while False:\n    yield"]
+            else:
+                lines.append("yield")
         nonlocals = sorted(
             {
                 item.argval
@@ -770,6 +796,15 @@ def _render(
             middle, left = stack.pop(), stack.pop()
             stack.append(f"({left} {operators[0]} {middle} {operators[1]} {right})")
         elif op == "COPY":
+            if sys.version_info[:2] >= (3, 14) and stack:
+                from pydecall.backends.builtin_generators import (
+                    guarded_generator_fallback,
+                )
+
+                fallback = guarded_generator_fallback(instructions, index - 1, end)
+                if fallback is not None:
+                    index = fallback
+                    continue
             from pydecall.backends.attribute_assignments import attribute_augment
 
             augmented = attribute_augment(
