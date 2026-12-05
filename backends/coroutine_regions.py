@@ -97,12 +97,18 @@ def prepare_coroutine(items, entries, *, frame_kind="coroutine"):
         gap_allowed = set()
         consumed = []
         for index, item in enumerate(items):
-            if item.opname != "GET_AWAITABLE":
+            delegated = frame_kind == "generator" and (
+                item.opname == "GET_YIELD_FROM_ITER"
+                or sys.version_info[:2] >= (3, 15)
+                and item.opname == "GET_ITER"
+                and item.arg == 3
+            )
+            if item.opname != "GET_AWAITABLE" and not delegated:
                 continue
-            if item.arg not in {0, 1, 2}:
+            if not delegated and item.arg not in {0, 1, 2}:
                 raise ValueError("Await conversion kind differs")
             cursor = index + 1
-            if sys.version_info[:2] >= (3, 15):
+            if sys.version_info[:2] >= (3, 15) and not delegated:
                 if items[cursor].opname != "PUSH_NULL":
                     raise ValueError("Await sender slot missing")
                 cursor += 1
@@ -125,7 +131,7 @@ def prepare_coroutine(items, entries, *, frame_kind="coroutine"):
             if (
                 items[send + 1].opname != "YIELD_VALUE"
                 or items[send + 2].opname != "RESUME"
-                or items[send + 2].arg != 3
+                or items[send + 2].arg != (2 if delegated else 3)
                 or items[send + 3].opname != "JUMP_BACKWARD_NO_INTERRUPT"
                 or items[send + 3].jump_target != items[send].offset
             ):
@@ -158,7 +164,11 @@ def prepare_coroutine(items, entries, *, frame_kind="coroutine"):
             if not inline_throw:
                 erased.add(cleanup + 1)
                 gap_allowed.add(cleanup + 1)
-            projected[index] = replace(item, opname="SOURCE_AWAIT", arg=None)
+            projected[index] = replace(
+                item,
+                opname="SOURCE_YIELD_FROM" if delegated else "SOURCE_AWAIT",
+                arg=None,
+            )
         user = [edge for edge in throwing if edge not in consumed]
         if any(
             edge.target >= items[handler].offset

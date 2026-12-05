@@ -189,7 +189,25 @@ def _deferred_annotations(function, target):
         and rejected[1].arg == 1
     ):
         raise DecompilationError("Unknown deferred annotation rejection path")
-    lines = _render(items, offsets, body_start, len(items), module=False)
+    annotation_view = list(items)
+    for index in range(body_start, len(items)):
+        item = items[index]
+        if item.opname != "LOAD_FROM_DICT_OR_GLOBALS":
+            continue
+        if (
+            "__classdict__" not in function.code.co_freevars
+            or index <= body_start
+            or items[index - 1].opname != "LOAD_DEREF"
+            or items[index - 1].argval != "__classdict__"
+        ):
+            raise DecompilationError("Unproven deferred annotation namespace")
+        # Compiler-owned class-dictionary lookup is re-created by the enclosing
+        # class annotation syntax. Never evaluate the dictionary or annotation.
+        annotation_view[index - 1] = replace(items[index - 1], opname="NOP")
+        annotation_view[index] = replace(item, opname="LOAD_NAME", arg=None)
+    lines = _render(
+        tuple(annotation_view), offsets, body_start, len(items), module=False
+    )
     tree = ast.parse("def placeholder():\n" + _block(lines))
     body = tree.body[0].body
     if (
@@ -412,6 +430,24 @@ def _translate(
             ),
         )
     if not module:
+        if (
+            code.co_flags & inspect.CO_GENERATOR
+            and not any(
+                i.opname in {"YIELD_VALUE", "SOURCE_YIELD_FROM", "YIELD_FROM"}
+                for i in instructions
+            )
+            and lines
+            and lines[-1].startswith("return")
+        ):
+            used_constants = {i.arg for i in instructions if i.opname == "LOAD_CONST"}
+            retained_false = any(
+                value is False and type(value) is bool and index not in used_constants
+                for index, value in enumerate(code.co_consts)
+            )
+            if retained_false and lines == ["return None"]:
+                lines = ["while False:\n    yield"]
+            else:
+                lines.append("yield")
         nonlocals = sorted(
             {
                 item.argval
@@ -545,6 +581,11 @@ def _render(
             raise DecompilationError(
                 "Pending region return has an unmodeled continuation"
             )
+        if op == "SOURCE_YIELD_FROM":
+            if not stack:
+                raise DecompilationError("Delegated yield operand stack is empty")
+            stack.append(f"(yield from {stack.pop()})")
+            continue
         if op == "SOURCE_AWAIT":
             if value not in {None, 0}:
                 raise DecompilationError("Context await outside its entry/exit region")
@@ -697,6 +738,33 @@ def _render(
             and index < end
             and instructions[index].opname == "ROT_THREE"
         ):
+            if (
+                op in {"SWAP", "ROT_TWO"}
+                and len(stack) == 2
+                and (op == "ROT_TWO" or instruction.arg == 2)
+            ):
+                from pydecall.backends.assignment_regions import subscript_pair
+
+                pair = subscript_pair(
+                    instructions,
+                    index,
+                    end,
+                    lambda items, begin, finish: _render(
+                        items,
+                        offsets,
+                        begin,
+                        finish,
+                        module=module,
+                        private_class=private_class,
+                        expression_only=True,
+                    )[0],
+                )
+                if pair is not None:
+                    targets, index = pair
+                    left, right = stack
+                    stack.clear()
+                    lines.append(f"{targets[0]}, {targets[1]} = {left}, {right}")
+                    continue
             # A for-body is rendered without its live iterator. CPython removes
             # that iterator beneath a returned value with SWAP/POP_TOP.
             if len(stack) == 1 and op in {"SWAP", "ROT_TWO"}:
@@ -728,6 +796,15 @@ def _render(
             middle, left = stack.pop(), stack.pop()
             stack.append(f"({left} {operators[0]} {middle} {operators[1]} {right})")
         elif op == "COPY":
+            if sys.version_info[:2] >= (3, 14) and stack:
+                from pydecall.backends.builtin_generators import (
+                    guarded_generator_fallback,
+                )
+
+                fallback = guarded_generator_fallback(instructions, index - 1, end)
+                if fallback is not None:
+                    index = fallback
+                    continue
             from pydecall.backends.attribute_assignments import attribute_augment
 
             augmented = attribute_augment(

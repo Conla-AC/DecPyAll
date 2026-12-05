@@ -219,10 +219,15 @@ def reduce_boolean_condition(
                     )[0]
                 except (DecompilationError, IndexError):
                     break
-                operator = "and" if conjunction else "or"
-                condition = _predicate(condition, op, taken=disjunction)
-                right = _predicate(right, item.opname, taken=False)
-                item = replace(item, opname="POP_JUMP_IF_FALSE")
+                true_chain = (
+                    op == item.opname == "POP_JUMP_IF_TRUE"
+                    and item.jump_target == instruction.jump_target
+                )
+                operator = "or" if true_chain or disjunction else "and"
+                if not true_chain:
+                    condition = _predicate(condition, op, taken=disjunction)
+                    right = _predicate(right, item.opname, taken=False)
+                    item = replace(item, opname="POP_JUMP_IF_FALSE")
                 condition = f"({condition} {operator} {right})"
                 op = item.opname
                 instruction = item

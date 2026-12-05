@@ -157,6 +157,10 @@ def repeated_while_condition(
         or items[last].jump_target != expected_exit
     ):
         return None
+    if not historical and any(i.opname.startswith("POP_JUMP") for i in first):
+        compound = _compound_condition_copy(items, start, first_end, last, backedge)
+        if compound is not None:
+            return compound
     cursor, positions = last, []
     while cursor > first_end and len(positions) < len(first):
         cursor -= 1
@@ -186,6 +190,46 @@ def repeated_while_condition(
     if signatures(first, items[first_end]) != signatures(second, items[last]):
         return None
     return repeat_start
+
+
+def _compound_condition_copy(items, begin, first_end, last, backedge):
+    """Match ordered operands and closed edges of optimized boolean copies.
+
+    A repeated OR condition may invert an internal branch and add a latch jump.
+    This private recognition view preserves every original instruction; only a
+    full target recompilation can authorize the recovered while statement.
+    """
+    from pydecall.backends.exception_common import signature
+
+    padding = {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+    first = [
+        i
+        for i in items[begin:first_end]
+        if i.opname not in padding and i.jump_target is None
+    ]
+    if not first:
+        return None
+    cursor, copied = last, []
+    while cursor > first_end and len(copied) < len(first):
+        cursor -= 1
+        item = items[cursor]
+        if item.opname not in padding and item.jump_target is None:
+            copied.append(item)
+    if [signature(i) for i in first] != [signature(i) for i in reversed(copied)]:
+        return None
+    head, exit_ = items[backedge].jump_target, items[backedge + 1].offset
+    for block in (items[begin : first_end + 1], items[cursor : backedge + 1]):
+        local = {i.offset for i in block}
+        if any(
+            i.jump_target is not None and i.jump_target not in local | {head, exit_}
+            for i in block
+        ):
+            return None
+        if any(
+            i.opname.startswith(("STORE_", "DELETE_", "RETURN", "RAISE")) for i in block
+        ):
+            return None
+    return cursor
 
 
 def iterator_return_cleanup(items, begin, end):

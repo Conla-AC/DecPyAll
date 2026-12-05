@@ -1,10 +1,37 @@
 """Recognize flat COPY1 assignment chains without duplicating RHS evaluation."""
 
+import ast
 from dataclasses import replace
 
 from pydecall.core.errors import DecompilationError
 
 _STORES = {"STORE_FAST", "STORE_NAME", "STORE_GLOBAL", "STORE_DEREF"}
+
+
+def subscript_pair(items, begin, end, render):
+    """Recover two target evaluations after both RHS values were produced."""
+    targets, cursor = [], begin
+    for _ in range(2):
+        stop = cursor
+        while stop < end and items[stop].opname != "STORE_SUBSCR":
+            item = items[stop]
+            if item.jump_target is not None or item.opname.startswith(
+                ("STORE_", "DELETE_", "RETURN", "RAISE")
+            ):
+                return None
+            stop += 1
+        if stop == end:
+            return None
+        view = list(items)
+        view[stop] = replace(view[stop], opname="BUILD_TUPLE", arg=2, argval=2)
+        pair = render(tuple(view), cursor, stop + 1)
+        node = ast.parse(pair, mode="eval").body
+        if not isinstance(node, ast.Tuple) or len(node.elts) != 2:
+            return None
+        owner, key = (ast.get_source_segment(pair, part) for part in node.elts)
+        targets.append(f"({owner})[{key}]")
+        cursor = stop + 1
+    return targets, cursor
 
 
 def parallel_assignment(items, begin, end, count):

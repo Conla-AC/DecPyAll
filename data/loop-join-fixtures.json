@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "scope": "Bounded modern loop/handler join, generator, and parallel-target reconstruction; never execute fixture programs.",
+  "sources": {
+    "loop_handler_break": "def f(xs,stop):\n    i=0\n    while stop is None or i<stop:\n        try:\n            v=xs[i]\n        except IndexError:\n            break\n        if v is marker or v == marker:\n            return i\n        i += 1\n    raise ValueError\n",
+    "or_copy": "def f(a,b):\n    while a() or b():\n        work()\n    return finished()\n",
+    "and_copy": "def f(a,b):\n    while a() and b():\n        work()\n    return finished()\n",
+    "generator_or_filter": "def f(xs,x):\n    return sum(1 for v in xs if v is x or v == x)\n",
+    "generator_multiline_filter": "def f(xs,ys):\n    return (v for v in xs\n            if v not in ys)\n",
+    "generator_unreachable": "def f():\n    return\n    yield\n",
+    "subscript_parallel": "def f(a,i,j):\n    a[i],a[j]=a[j],a[i]\n",
+    "subscript_side_effect_order": "def f():\n    target()[key()],other()[index()]=left(),right()\n"
+  },
+  "unverified_sources": {
+    "or_copy_implicit_return": "def f(a,b):\n    while a() or b():\n        work()\n",
+    "and_copy_implicit_return": "def f(a,b):\n    while a() and b():\n        work()\n"
+  },
+  "unverified_scope": "Implicit None exits may have separately duplicated return targets. These unresolved sources are retained as gaps and do not count as passing or skipped reconstruction tests."
+}
