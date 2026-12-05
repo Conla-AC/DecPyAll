@@ -545,6 +545,11 @@ def _render(
             raise DecompilationError(
                 "Pending region return has an unmodeled continuation"
             )
+        if op == "SOURCE_YIELD_FROM":
+            if not stack:
+                raise DecompilationError("Delegated yield operand stack is empty")
+            stack.append(f"(yield from {stack.pop()})")
+            continue
         if op == "SOURCE_AWAIT":
             if value not in {None, 0}:
                 raise DecompilationError("Context await outside its entry/exit region")

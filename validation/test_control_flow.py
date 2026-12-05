@@ -13,6 +13,21 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_delegation_and_exception_continuations(self):
+        path = Path(__file__).resolve().parents[1] / "data/delegation-fixtures.json"
+        sources = json.loads(path.read_text(encoding="utf-8"))["sources"]
+        for name, source in sources.items():
+            with self.subTest(name=name):
+                original = compile(source, "fixture.py", "exec", dont_inherit=True)
+                self.assertIsNotNone(verified_source(original, translate(original)))
+
+    def test_changed_delegated_operand_is_rejected(self):
+        source = "def f(xs,ys):\n    yield from xs\n"
+        original = compile(source, "fixture.py", "exec", dont_inherit=True)
+        self.assertFalse(
+            verify(original, source.replace("yield from xs", "yield from ys"))
+        )
+
     def test_control_flow_roundtrips(self):
         path = Path(__file__).resolve().parents[1] / "data/control-flow-fixtures.json"
         catalog = json.loads(path.read_text(encoding="utf-8"))

@@ -200,6 +200,22 @@ def render_exception_region(instructions, entries, render):
         masked = list(instructions)
         masked[pop] = replace(masked[pop], opname="NOP")
 
+        if (
+            stop == handler
+            and instructions[stop - 1].opname == "JUMP_BACKWARD"
+            and instructions[start].offset
+            <= instructions[stop - 1].jump_target
+            < instructions[stop - 1].offset
+            and handled_tail
+            and handled_tail[-1].opname in {"RETURN_VALUE", "RETURN_CONST"}
+            and all(item.jump_target is None for item in handled_tail)
+        ):
+            return prefix + [
+                "try:\n" + _block(render(instructions, start, stop)),
+                f"except {type_source}:\n"
+                + _block(render(tuple(masked), body_start, unmatched)),
+            ]
+
         conditional_return = (
             len(normal_tail) == 2
             and normal_tail[0].opname == "RETURN_VALUE"
@@ -235,15 +251,25 @@ def render_exception_region(instructions, entries, render):
                 and normal_tail[-1].opname
                 in {"RETURN_VALUE", "RETURN_CONST", "RAISE_VARARGS"}
                 and handled_tail[-1].opname in {"RETURN_VALUE", "RETURN_CONST"}
-                and all(item.jump_target is None for item in normal_tail + handled_tail)
-                and not any(
-                    item.opname == "SWAP" for item in instructions[body_start:pop]
+                and all(
+                    item.jump_target is None
+                    or stop <= offsets.get(item.jump_target, -1) < handler
+                    for item in normal_tail
                 )
+                and all(item.jump_target is None for item in handled_tail)
             ):
                 tried = render(instructions, start, stop)
-                handled = render(instructions, body_start, pop)
+                if pop > body_start and (
+                    instructions[pop - 1].opname,
+                    instructions[pop - 1].arg,
+                ) == ("SWAP", 2):
+                    masked[pop - 1] = replace(masked[pop - 1], opname="NOP")
+                    handled = render(tuple(masked), body_start, unmatched)
+                    outside = []
+                else:
+                    handled = render(instructions, body_start, pop)
+                    outside = render(instructions, pop + 1, unmatched)
                 otherwise = render(instructions, stop, handler)
-                outside = render(instructions, pop + 1, unmatched)
                 return (
                     prefix
                     + [
