@@ -456,6 +456,7 @@ def while_break_regions(
                 "LOAD_FAST",
                 "LOAD_FAST_CHECK",
                 "LOAD_DEREF",
+                "LOAD_ATTR",
                 "LOAD_FAST_BORROW",
                 "LOAD_SMALL_INT",
                 "LOAD_COMMON_CONSTANT",

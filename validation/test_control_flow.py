@@ -13,6 +13,15 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_nested_loop_condition_boundaries(self):
+        path = Path(__file__).resolve().parents[1] / "data/nested-loop-fixtures.json"
+        for name, source in json.loads(path.read_text(encoding="utf-8"))[
+            "sources"
+        ].items():
+            with self.subTest(name=name):
+                code = compile(source, "fixture.py", "exec", dont_inherit=True)
+                self.assertIsNotNone(verified_source(code, translate(code)))
+
     def test_class_annotation_namespaces_and_builtin_guards(self):
         path = (
             Path(__file__).resolve().parents[1] / "data/annotation-scope-fixtures.json"
