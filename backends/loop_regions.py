@@ -14,12 +14,16 @@ def infinite_loop_region(items, marker, end):
     if begin >= end:
         return None
     depth = 0
+    starts_with_condition = False
     for item in items[begin:end]:
         if item.opname == "SOURCE_BLOCK":
             break  # A previously verified, stack-balanced statement region.
         if item.jump_target is not None:
             # A condition at the loop head belongs to the conditional-loop
             # recognizer. Do not turn a finite while into while True + break.
+            if item.opname.startswith("POP_JUMP"):
+                starts_with_condition = True
+                break  # Validate an internal first-body condition after finding the latch.
             return None
         if item.stack_fallthrough is None:
             return None
@@ -39,6 +43,16 @@ def infinite_loop_region(items, marker, end):
     ]
     if not latches:
         return None
+    first_edge = next(
+        (item for item in items[begin:] if item.jump_target is not None), None
+    )
+    if starts_with_condition and first_edge is not None:
+        if (
+            not items[begin].offset
+            < first_edge.jump_target
+            <= items[latches[-1]].offset
+        ):
+            return None
     heads = {items[index].jump_target for index in latches}
     if len(heads) != 1:
         return None

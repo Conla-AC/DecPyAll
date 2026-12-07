@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "Bounded exact3.12.16 Linux proof only. Later builds and full compression failures separately retained.",
+  "sources": {
+    "compression_read": "class DecompressReader:\n    def read(self, size=-1):\n        if size < 0:\n            return self.readall()\n\n        if not size or self._eof:\n            return b\"\"\n        data = None  # Default if EOF is encountered\n        # Depending on the input data, our call to the decompressor may not\n        # return any data. In this case, try again after reading another block.\n        while True:\n            if self._decompressor.eof:\n                rawblock = (self._decompressor.unused_data or\n                            self._fp.read(BUFFER_SIZE))\n                if not rawblock:\n                    break\n                # Continue to next stream.\n                self._decompressor = self._decomp_factory(\n                    **self._decomp_args)\n                try:\n                    data = self._decompressor.decompress(rawblock, size)\n                except self._trailing_error:\n                    # Trailing data isn't a valid compressed stream; ignore it.\n                    break\n            else:\n                if self._decompressor.needs_input:\n                    rawblock = self._fp.read(BUFFER_SIZE)\n                    if not rawblock:\n                        raise EOFError(\"Compressed file ended before the \"\n                                       \"end-of-stream marker was reached\")\n                else:\n                    rawblock = b\"\"\n                data = self._decompressor.decompress(rawblock, size)\n            if data:\n                break\n        if not data:\n            self._eof = True\n            self._size = self._pos\n            return b\"\"\n        self._pos += len(data)\n        return data\n",
+    "keyword_pool": "def f(kw):\n    x = call(**kw)\n    if x:\n        raise ValueError(\"later constant\")\n    return x\n"
+  },
+  "unverified_sources": {
+    "loop_handler_join": "def f(flag, error):\n    while True:\n        if flag:\n            if ready():\n                break\n            try:\n                work()\n            except error:\n                break\n        else:\n            other()\n        if done():\n            break\n    return result()\n"
+  }
+}

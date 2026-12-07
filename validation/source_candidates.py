@@ -305,3 +305,55 @@ def terminal_handler_else_candidates(source, scopes, *, limit=8):
             node.orelse = suite[next_index:]
             del suite[next_index:]
         yield ast.unparse(ast.fix_missing_locations(changed)) + "\n"
+
+
+def implicit_empty_star_candidate(source, scopes):
+    """Recover compiler-synthesized empty call args without changing the gate.
+
+    An explicit *() enters the constant pool during AST traversal; **kwargs-only
+    calls may receive that tuple later during assembly. Only mismatch scopes and
+    a bounded set of empty literal star operands are considered.
+    """
+    if len(source) > 1024 * 1024:
+        return None
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, RecursionError):
+        return None
+    parents = _parents(tree)
+    lines = source.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    edits = []
+    for node in ast.walk(tree):
+        if (
+            not isinstance(node, ast.Call)
+            or not node.keywords
+            or not node.args
+            or _scope(node, parents) not in scopes
+        ):
+            continue
+        arg = node.args[0]
+        if (
+            not isinstance(arg, ast.Starred)
+            or not isinstance(arg.value, ast.Tuple)
+            or arg.value.elts
+        ):
+            continue
+        if arg.lineno != arg.end_lineno:
+            continue
+        # AST columns are UTF-8 byte offsets; convert them before indexing text.
+        line = lines[arg.lineno - 1]
+        begin = starts[arg.lineno - 1] + len(line.encode()[: arg.col_offset].decode())
+        end = starts[arg.end_lineno - 1] + len(
+            line.encode()[: arg.end_col_offset].decode()
+        )
+        if source[end : end + 2] != ", ":
+            continue
+        edits.append((begin, end + 2))
+    if not 1 <= len(edits) <= 16:
+        return None
+    for begin, end in sorted(edits, reverse=True):
+        source = source[:begin] + source[end:]
+    return source
