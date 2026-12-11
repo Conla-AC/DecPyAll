@@ -71,6 +71,7 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
         hoisted_return_candidates,
         implicit_empty_star_candidate,
         implicit_return_candidate,
+        joined_with_candidate,
         terminal_continue_candidate,
         terminal_handler_else_candidates,
     )
@@ -95,6 +96,9 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
     empty_star = implicit_empty_star_candidate(source, scopes)
     if empty_star is not None and verify(original, empty_star):
         return empty_star
+    joined = joined_with_candidate(empty_star or source, scopes)
+    if joined is not None and verify(original, joined):
+        return joined
     implicit = implicit_return_candidate(source, scopes)
     if implicit is not None and verify(original, implicit):
         return implicit

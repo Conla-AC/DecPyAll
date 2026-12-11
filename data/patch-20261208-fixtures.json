@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "scope": "Compiler classdict binding regression fixed in3.14.11/3.15.3; compile-only, no complete language support claim.",
+  "sources": {
+    "classdict_assign": "class C:\n    __classdict__ = 1\n    def f(self, x: int) -> str:\n        return str(x)\n",
+    "classdict_global": "class C:\n    global __classdict__\n    def f(self, x: int) -> str:\n        return str(x)\n"
+  },
+  "unverified_sources": {
+    "classdict_alias": "class C:\n    __classdict__ = 1\n    type A = int\n",
+    "class_pattern_underscore": "def f(x):\n    match x:\n        case C(p, _=y):\n            return p, y\n"
+  }
+}

@@ -439,10 +439,22 @@ def while_break_regions(
     """Recognize direct exits and NOP-marked duplicated return tails in while."""
     breaks = {}
     joins = set()
+
+    def exit_join(destination):
+        join = offsets.get(destination)
+        if conditional and join is not None and join >= exit_index:
+            while join < end and instructions[join].opname in {
+                "NOP",
+                "NOT_TAKEN",
+                "EXTENDED_ARG",
+            }:
+                join += 1
+        return join
+
     for index in range(start, stop):
         item = instructions[index]
         if conditional and item.opname.startswith("POP_JUMP"):
-            join = offsets.get(item.jump_target)
+            join = exit_join(item.jump_target)
             if join is not None and exit_index <= join <= end:
                 breaks[index] = index + 1
                 joins.add(join)
@@ -459,7 +471,7 @@ def while_break_regions(
             breaks[index] = index + 1
             joins.add(exit_index)
         if item.opname == "JUMP_FORWARD":
-            join = offsets.get(item.jump_target)
+            join = exit_join(item.jump_target)
             if join is not None and exit_index <= join <= end:
                 breaks[index] = index + 1
                 joins.add(join)

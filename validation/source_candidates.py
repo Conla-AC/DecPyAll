@@ -357,3 +357,63 @@ def implicit_empty_star_candidate(source, scopes):
     for begin, end in sorted(edits, reverse=True):
         source = source[:begin] + source[end:]
     return source
+
+
+def joined_with_candidate(source, scopes):
+    """Try a same-line manager header to reproduce compiler instruction fusion.
+
+    A multi-manager with and its immediate nested equivalent have the same
+    evaluation/cleanup order. Only exact full recompilation authorizes a change.
+    Preserve line count for class first-line constants and do not move suites.
+    """
+    if len(source) > 1024 * 1024:
+        return None
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, RecursionError):
+        return None
+    parents = _parents(tree)
+    lines = source.splitlines(keepends=True)
+    edits = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.With, ast.AsyncWith)) or len(node.body) != 1:
+            continue
+        child = node.body[0]
+        if (
+            type(child) is not type(node)
+            or child.lineno != node.lineno + 1
+            or _scope(node, parents) not in scopes
+        ):
+            continue
+        keyword = "async with " if isinstance(node, ast.AsyncWith) else "with "
+        outer = lines[node.lineno - 1]
+        inner = lines[child.lineno - 1]
+        if (
+            not outer.strip().endswith(":")
+            or not inner.strip().startswith(keyword)
+            or not inner.strip().endswith(":")
+        ):
+            continue
+        # Restrict to one physical header line each and a standard four-space
+        # nesting step produced by our renderer; reject overlapping edits.
+        if child.col_offset != node.col_offset + 4:
+            continue
+        if any(not (child.end_lineno < a or node.lineno > b) for a, b, _ in edits):
+            return None
+        edits.append(
+            (
+                node.lineno,
+                child.end_lineno,
+                (outer.rstrip()[:-1] + ", " + inner.strip()[len(keyword) :] + "\n"),
+            )
+        )
+    if not 1 <= len(edits) <= 16:
+        return None
+    for begin, end, header in edits:
+        lines[begin - 1] = header
+        lines[begin] = "\n"
+        for index in range(begin + 1, end):
+            line = lines[index]
+            if line.strip():
+                lines[index] = line[4:]
+    return "".join(lines)

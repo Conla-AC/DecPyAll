@@ -13,6 +13,18 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_joined_manager_layout_preserves_gate(self):
+        from pydecall.validation.source_candidates import joined_with_candidate
+
+        source = "def f(b):\n    with memoryview(b) as view, view.cast('B') as byte_view:\n        data = read(len(byte_view))\n        byte_view[:len(data)] = data\n    return len(data)\n"
+        code = compile(source, "fixture.py", "exec", dont_inherit=True)
+        candidate = translate(code)
+        repaired = joined_with_candidate(candidate, {"f"})
+        self.assertIsNotNone(repaired)
+        self.assertTrue(verify(code, repaired))
+        self.assertFalse(verify(code, repaired.replace("read(", "other(")))
+        self.assertIsNone(joined_with_candidate(candidate, {"different"}))
+
     def test_empty_star_repair_preserves_binding_gate(self):
         from pydecall.validation.source_candidates import implicit_empty_star_candidate
 
