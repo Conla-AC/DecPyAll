@@ -305,3 +305,115 @@ def terminal_handler_else_candidates(source, scopes, *, limit=8):
             node.orelse = suite[next_index:]
             del suite[next_index:]
         yield ast.unparse(ast.fix_missing_locations(changed)) + "\n"
+
+
+def implicit_empty_star_candidate(source, scopes):
+    """Recover compiler-synthesized empty call args without changing the gate.
+
+    An explicit *() enters the constant pool during AST traversal; **kwargs-only
+    calls may receive that tuple later during assembly. Only mismatch scopes and
+    a bounded set of empty literal star operands are considered.
+    """
+    if len(source) > 1024 * 1024:
+        return None
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, RecursionError):
+        return None
+    parents = _parents(tree)
+    lines = source.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    edits = []
+    for node in ast.walk(tree):
+        if (
+            not isinstance(node, ast.Call)
+            or not node.keywords
+            or not node.args
+            or _scope(node, parents) not in scopes
+        ):
+            continue
+        arg = node.args[0]
+        if (
+            not isinstance(arg, ast.Starred)
+            or not isinstance(arg.value, ast.Tuple)
+            or arg.value.elts
+        ):
+            continue
+        if arg.lineno != arg.end_lineno:
+            continue
+        # AST columns are UTF-8 byte offsets; convert them before indexing text.
+        line = lines[arg.lineno - 1]
+        begin = starts[arg.lineno - 1] + len(line.encode()[: arg.col_offset].decode())
+        end = starts[arg.end_lineno - 1] + len(
+            line.encode()[: arg.end_col_offset].decode()
+        )
+        if source[end : end + 2] != ", ":
+            continue
+        edits.append((begin, end + 2))
+    if not 1 <= len(edits) <= 16:
+        return None
+    for begin, end in sorted(edits, reverse=True):
+        source = source[:begin] + source[end:]
+    return source
+
+
+def joined_with_candidate(source, scopes):
+    """Try a same-line manager header to reproduce compiler instruction fusion.
+
+    A multi-manager with and its immediate nested equivalent have the same
+    evaluation/cleanup order. Only exact full recompilation authorizes a change.
+    Preserve line count for class first-line constants and do not move suites.
+    """
+    if len(source) > 1024 * 1024:
+        return None
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, RecursionError):
+        return None
+    parents = _parents(tree)
+    lines = source.splitlines(keepends=True)
+    edits = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.With, ast.AsyncWith)) or len(node.body) != 1:
+            continue
+        child = node.body[0]
+        if (
+            type(child) is not type(node)
+            or child.lineno != node.lineno + 1
+            or _scope(node, parents) not in scopes
+        ):
+            continue
+        keyword = "async with " if isinstance(node, ast.AsyncWith) else "with "
+        outer = lines[node.lineno - 1]
+        inner = lines[child.lineno - 1]
+        if (
+            not outer.strip().endswith(":")
+            or not inner.strip().startswith(keyword)
+            or not inner.strip().endswith(":")
+        ):
+            continue
+        # Restrict to one physical header line each and a standard four-space
+        # nesting step produced by our renderer; reject overlapping edits.
+        if child.col_offset != node.col_offset + 4:
+            continue
+        if any(not (child.end_lineno < a or node.lineno > b) for a, b, _ in edits):
+            return None
+        edits.append(
+            (
+                node.lineno,
+                child.end_lineno,
+                (outer.rstrip()[:-1] + ", " + inner.strip()[len(keyword) :] + "\n"),
+            )
+        )
+    if not 1 <= len(edits) <= 16:
+        return None
+    for begin, end, header in edits:
+        lines[begin - 1] = header
+        lines[begin] = "\n"
+        for index in range(begin + 1, end):
+            line = lines[index]
+            if line.strip():
+                lines[index] = line[4:]
+    return "".join(lines)

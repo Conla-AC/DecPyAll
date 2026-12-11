@@ -23,7 +23,16 @@ def _predicate(expression, op, *, taken):
 
 
 def reduce_boolean_condition(
-    instructions, offsets, index, end, instruction, condition, render, *, module
+    instructions,
+    offsets,
+    index,
+    end,
+    instruction,
+    condition,
+    render,
+    *,
+    module,
+    expression_start=None,
 ):
     op = instruction.opname
     target = offsets.get(instruction.jump_target)
@@ -34,6 +43,11 @@ def reduce_boolean_condition(
         if budget < 0:
             raise DecompilationError("Boolean region work budget exceeded")
         item = instructions[scan]
+        if item.opname == "NOP" and any(
+            i.opname == "JUMP_BACKWARD" and i.jump_target == item.offset
+            for i in instructions[scan + 1 : end]
+        ):
+            break  # Never scan a loop body as another boolean operand.
         if item.opname.startswith("POP_JUMP"):
             if op == item.opname == "POP_JUMP_IF_FALSE" and target is not None:
                 from pydecall.backends.guard_regions import length_guard
@@ -78,6 +92,37 @@ def reduce_boolean_condition(
                 and item.opname in _CONDITIONALS
                 and target == following
             )
+            if (conjunction or disjunction) and target is not None:
+                right_offsets = {i.offset for i in instructions[index : scan + 1]}
+                if any(
+                    i.opname == "JUMP_BACKWARD" and i.jump_target in right_offsets
+                    for i in instructions[following : min(target, end)]
+                ):
+                    break
+            # A nested while can share its exit with the preceding if. It is
+            # a boolean operand only if the latch repeats the entire condition,
+            # rather than just the inner loop's predicate.
+            if (
+                (conjunction or disjunction)
+                and target is not None
+                and following < target <= end
+            ):
+                latches = [
+                    j
+                    for j in range(following, target)
+                    if instructions[j].opname == "JUMP_BACKWARD"
+                    and instructions[j].jump_target == instructions[following].offset
+                ]
+                if latches and expression_start is not None:
+                    from pydecall.backends.loop_regions import repeated_while_condition
+
+                    if (
+                        repeated_while_condition(
+                            instructions, offsets, expression_start, item, latches[-1]
+                        )
+                        is None
+                    ):
+                        break
             if op == "POP_JUMP_IF_FALSE" and item.opname in {
                 "POP_JUMP_IF_NONE",
                 "POP_JUMP_IF_NOT_NONE",

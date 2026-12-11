@@ -1636,6 +1636,7 @@ def _render(
                     condition,
                     _render,
                     module=module,
+                    expression_start=expression_start,
                 )
                 op = instruction.opname
             if (

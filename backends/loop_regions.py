@@ -14,12 +14,16 @@ def infinite_loop_region(items, marker, end):
     if begin >= end:
         return None
     depth = 0
+    starts_with_condition = False
     for item in items[begin:end]:
         if item.opname == "SOURCE_BLOCK":
             break  # A previously verified, stack-balanced statement region.
         if item.jump_target is not None:
             # A condition at the loop head belongs to the conditional-loop
             # recognizer. Do not turn a finite while into while True + break.
+            if item.opname.startswith("POP_JUMP"):
+                starts_with_condition = True
+                break  # Validate an internal first-body condition after finding the latch.
             return None
         if item.stack_fallthrough is None:
             return None
@@ -39,6 +43,16 @@ def infinite_loop_region(items, marker, end):
     ]
     if not latches:
         return None
+    first_edge = next(
+        (item for item in items[begin:] if item.jump_target is not None), None
+    )
+    if starts_with_condition and first_edge is not None:
+        if (
+            not items[begin].offset
+            < first_edge.jump_target
+            <= items[latches[-1]].offset
+        ):
+            return None
     heads = {items[index].jump_target for index in latches}
     if len(heads) != 1:
         return None
@@ -425,10 +439,22 @@ def while_break_regions(
     """Recognize direct exits and NOP-marked duplicated return tails in while."""
     breaks = {}
     joins = set()
+
+    def exit_join(destination):
+        join = offsets.get(destination)
+        if conditional and join is not None and join >= exit_index:
+            while join < end and instructions[join].opname in {
+                "NOP",
+                "NOT_TAKEN",
+                "EXTENDED_ARG",
+            }:
+                join += 1
+        return join
+
     for index in range(start, stop):
         item = instructions[index]
         if conditional and item.opname.startswith("POP_JUMP"):
-            join = offsets.get(item.jump_target)
+            join = exit_join(item.jump_target)
             if join is not None and exit_index <= join <= end:
                 breaks[index] = index + 1
                 joins.add(join)
@@ -445,7 +471,7 @@ def while_break_regions(
             breaks[index] = index + 1
             joins.add(exit_index)
         if item.opname == "JUMP_FORWARD":
-            join = offsets.get(item.jump_target)
+            join = exit_join(item.jump_target)
             if join is not None and exit_index <= join <= end:
                 breaks[index] = index + 1
                 joins.add(join)
@@ -456,6 +482,7 @@ def while_break_regions(
                 "LOAD_FAST",
                 "LOAD_FAST_CHECK",
                 "LOAD_DEREF",
+                "LOAD_ATTR",
                 "LOAD_FAST_BORROW",
                 "LOAD_SMALL_INT",
                 "LOAD_COMMON_CONSTANT",

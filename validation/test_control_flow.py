@@ -13,6 +13,39 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_joined_manager_layout_preserves_gate(self):
+        from pydecall.validation.source_candidates import joined_with_candidate
+
+        source = "def f(b):\n    with memoryview(b) as view, view.cast('B') as byte_view:\n        data = read(len(byte_view))\n        byte_view[:len(data)] = data\n    return len(data)\n"
+        code = compile(source, "fixture.py", "exec", dont_inherit=True)
+        candidate = translate(code)
+        repaired = joined_with_candidate(candidate, {"f"})
+        self.assertIsNotNone(repaired)
+        self.assertTrue(verify(code, repaired))
+        self.assertFalse(verify(code, repaired.replace("read(", "other(")))
+        self.assertIsNone(joined_with_candidate(candidate, {"different"}))
+
+    def test_empty_star_repair_preserves_binding_gate(self):
+        from pydecall.validation.source_candidates import implicit_empty_star_candidate
+
+        source = "def f(kw):\n    x = call(**kw)\n    if x:\n        raise ValueError('later constant')\n    return x\n"
+        code = compile(source, "fixture.py", "exec", dont_inherit=True)
+        candidate = translate(code)
+        repaired = implicit_empty_star_candidate(candidate, {"f"})
+        self.assertIsNotNone(repaired)
+        self.assertTrue(verify(code, repaired))
+        self.assertFalse(verify(code, repaired.replace("call(", "other(")))
+        self.assertIsNone(implicit_empty_star_candidate(candidate, {"different"}))
+
+    def test_nested_loop_condition_boundaries(self):
+        path = Path(__file__).resolve().parents[1] / "data/nested-loop-fixtures.json"
+        for name, source in json.loads(path.read_text(encoding="utf-8"))[
+            "sources"
+        ].items():
+            with self.subTest(name=name):
+                code = compile(source, "fixture.py", "exec", dont_inherit=True)
+                self.assertIsNotNone(verified_source(code, translate(code)))
+
     def test_class_annotation_namespaces_and_builtin_guards(self):
         path = (
             Path(__file__).resolve().parents[1] / "data/annotation-scope-fixtures.json"

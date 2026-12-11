@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "scope": "Compile-only, bounded nested loop regression; compression whole file remains rejected.",
+  "sources": {
+    "compression_seek": "class DecompressReader:\n    def seek(self, offset, whence=io.SEEK_SET):\n        # Recalculate offset as an absolute file position.\n        if whence == io.SEEK_SET:\n            pass\n        elif whence == io.SEEK_CUR:\n            offset = self._pos + offset\n        elif whence == io.SEEK_END:\n            # Seeking relative to EOF - we need to know the file's size.\n            if self._size < 0:\n                while self.read(io.DEFAULT_BUFFER_SIZE):\n                    pass\n            offset = self._size + offset\n        else:\n            raise ValueError(\"Invalid value for whence: {}\".format(whence))\n\n        # Make it so that offset is the number of bytes to skip forward.\n        if offset < self._pos:\n            self._rewind()\n        else:\n            offset -= self._pos\n\n        # Read and discard data until we reach the desired position.\n        while offset > 0:\n            data = self.read(min(io.DEFAULT_BUFFER_SIZE, offset))\n            if not data:\n                break\n            offset -= len(data)\n\n        return self._pos\n",
+    "if_while_empty": "def f(a, read):\n    if a:\n        while read():\n            pass\n    return a\n",
+    "compound_while": "def f(a, read):\n    while a and read():\n        work()\n    return a\n"
+  }
+}
