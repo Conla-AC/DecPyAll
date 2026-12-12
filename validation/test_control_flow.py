@@ -13,6 +13,37 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_guarded_generator_contexts(self):
+        path = (
+            Path(__file__).resolve().parents[1]
+            / "data/nonthrowing-context-fixtures.json"
+        )
+        for name, source in json.loads(path.read_text(encoding="utf-8"))[
+            "sources"
+        ].items():
+            with self.subTest(name=name):
+                code = compile(source, "fixture.py", "exec", dont_inherit=True)
+                self.assertIsNotNone(verified_source(code, translate(code)))
+
+    def test_removed_generator_protection_is_rejected(self):
+        import types
+
+        from pydecall.backends.coroutine_regions import prepare_coroutine
+        from pydecall.frontend.instructions import decode_native
+
+        source = "def f(xs):\n    with guard():\n        for x in xs:\n            y = read(x)\n            if y is not None:\n                yield y\n"
+        module = compile(source, "fixture.py", "exec", dont_inherit=True)
+        code = next(x for x in module.co_consts if isinstance(x, types.CodeType))
+        decoded = decode_native(code)
+        wrapper = tuple(
+            e
+            for e in decoded.exception_entries
+            if e.depth == 0 and e.lasti and e.target == decoded.instructions[-2].offset
+        )
+        self.assertLess(len(wrapper), len(decoded.exception_entries))
+        with self.assertRaises(DecompilationError):
+            prepare_coroutine(decoded.instructions, wrapper, frame_kind="generator")
+
     def test_joined_manager_layout_preserves_gate(self):
         from pydecall.validation.source_candidates import joined_with_candidate
 

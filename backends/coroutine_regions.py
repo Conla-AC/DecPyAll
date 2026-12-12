@@ -199,6 +199,21 @@ def prepare_coroutine(items, entries, *, frame_kind="coroutine"):
                     and heights[index] == heights[target]
                 ):
                     gap_allowed.add(index)
+            if item.opname in {"POP_JUMP_IF_NONE", "POP_JUMP_IF_NOT_NONE"}:
+                target = offsets.get(item.jump_target)
+                if (
+                    target is not None
+                    and prefix + 2 <= target < handler
+                    and index in heights
+                    and heights[index] >= 1
+                    and item.stack_fallthrough == item.stack_taken == -1
+                    and heights.get(target) == heights[index] - 1
+                    and heights.get(index + 1) == heights[index] - 1
+                ):
+                    # Identity-to-None branches cannot raise. The compiler may
+                    # omit their protection without opening a throwing path;
+                    # prove both successors instead of ignoring arbitrary gaps.
+                    gap_allowed.add(index)
             if (
                 index not in covered
                 and index not in gap_allowed
