@@ -34,14 +34,44 @@ def render_with_region(items, entries, render, *, project=False):
             ordered = sorted(frames, key=lambda e: e.start)
             if len({(e.target, e.depth, e.lasti) for e in ordered}) != 1:
                 raise ValueError("Multiple context cleanup owners")
+            heights = None
+
+            def safe_gap(item):
+                nonlocal heights
+                if item.opname in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}:
+                    return True
+                internal = (
+                    ordered[0].start <= (item.jump_target or -1) < ordered[-1].end
+                )
+                if item.opname == "JUMP_BACKWARD":
+                    return internal and item.stack_fallthrough == item.stack_taken == 0
+                if (
+                    item.opname not in {"POP_JUMP_IF_NONE", "POP_JUMP_IF_NOT_NONE"}
+                    or not internal
+                ):
+                    return False
+                if heights is None:
+                    from pydecall.backends.coroutine_regions import _normal_heights
+
+                    begin = next(
+                        i
+                        for i, instruction in enumerate(items)
+                        if instruction.opname == "RESUME" and instruction.arg == 0
+                    )
+                    heights = _normal_heights(items, offsets, begin, entries)
+                index = offsets[item.offset]
+                depth = heights.get(index)
+                return (
+                    depth is not None
+                    and depth - 1 >= ordered[0].depth
+                    and item.stack_fallthrough == item.stack_taken == -1
+                    and heights.get(offsets[item.jump_target]) == depth - 1
+                    and heights.get(index + 1) == depth - 1
+                )
+
             for left, right in zip(ordered, ordered[1:], strict=False):
                 if left.end > right.start or any(
-                    item.opname not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
-                    and not (
-                        item.opname == "JUMP_BACKWARD"
-                        and ordered[0].start <= item.jump_target < ordered[-1].end
-                        and item.stack_fallthrough == item.stack_taken == 0
-                    )
+                    not safe_gap(item)
                     for item in items
                     if left.end <= item.offset < right.start
                 ):
