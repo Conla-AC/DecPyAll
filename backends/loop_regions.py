@@ -319,6 +319,27 @@ def for_break_regions(
     """
     breaks = {}
     joins = set()
+    iterator_headers = None
+    exit_owners = None
+
+    def same_owners(candidate):
+        nonlocal iterator_headers, exit_owners
+        if iterator_headers is None:
+            iterator_headers = tuple(
+                item for item in instructions if item.opname == "FOR_ITER"
+            )
+
+        def owners_at(index):
+            return frozenset(
+                owner.offset
+                for owner in iterator_headers
+                if owner.offset < instructions[index].offset < owner.jump_target
+            )
+
+        if exit_owners is None:
+            exit_owners = owners_at(normal_for_exit(instructions, stop, end))
+        return owners_at(candidate) == exit_owners
+
     index = start
     while index < stop:
         item = instructions[index]
@@ -351,6 +372,14 @@ def for_break_regions(
             cleanup_end += 1
         if cleanup_end >= stop:
             break
+        # A discarded statement result can be immediately followed by the
+        # iterator cleanup (e.g. cache.add(x); return True). Only the final
+        # iterator-width pops may describe this loop's break, never the value
+        # of that call while it is still on the expression stack.
+        width = 2 if sys.version_info[:2] >= (3, 15) else 1
+        if item.opname == "POP_TOP" and cleanup_end - index > width:
+            index += 1
+            continue
         following = instructions[cleanup_end]
         if (
             following.opname == "JUMP_BACKWARD"
@@ -414,6 +443,7 @@ def for_break_regions(
                             ]
                         ]
                         == signature
+                        and same_owners(candidate)
                     ]
                     if len(matches) == 1:
                         breaks[index] = tail_end + 1

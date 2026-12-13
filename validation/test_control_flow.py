@@ -13,6 +13,20 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_iterator_return_ownership(self):
+        path = (
+            Path(__file__).resolve().parents[1] / "data/iterator-return-fixtures.json"
+        )
+        for name, source in json.loads(path.read_text(encoding="utf-8"))[
+            "sources"
+        ].items():
+            with self.subTest(name=name):
+                code = compile(source, "fixture.py", "exec", dont_inherit=True)
+                self.assertIsNotNone(verified_source(code, translate(code)))
+                self.assertFalse(
+                    verify(code, source.replace("return True", "return False"))
+                )
+
     def test_guarded_generator_contexts(self):
         path = (
             Path(__file__).resolve().parents[1]
