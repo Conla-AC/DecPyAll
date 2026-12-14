@@ -2183,12 +2183,19 @@ def _render(
                 lines.append(f"if {condition}:\n" + _block(positive))
                 # A terminal true arm permits the remaining region to form an else.
                 # This also preserves the implicit module return in both arms.
-                if tail is not None and (
-                    tail.opname in {"RETURN_VALUE", "RETURN_CONST", "REGION_EXIT"}
-                    or (
-                        tail.opname == "JUMP_BACKWARD" and tail.jump_target == loop_head
+                from pydecall.backends.conditional_regions import branch_falls_through
+
+                if (
+                    tail is not None
+                    and (
+                        tail.opname in {"RETURN_VALUE", "RETURN_CONST", "REGION_EXIT"}
+                        or (
+                            tail.opname == "JUMP_BACKWARD"
+                            and tail.jump_target == loop_head
+                        )
+                        or tail_is_break
                     )
-                    or tail_is_break
+                    and not branch_falls_through(instructions, offsets, index, target)
                 ):
                     negative = _render(
                         instructions,

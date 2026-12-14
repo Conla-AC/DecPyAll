@@ -124,17 +124,11 @@ def while_condition_view(items, begin, end, header, repeat):
     changed and the reconstructed continue must reproduce the original bytecode.
     """
     view = list(items)
-    by_offset = {item.offset: item for item in items}
     for index in range(begin, end):
         item = items[index]
-        destination = by_offset.get(item.jump_target)
         if (
             item.opname in {"JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT"}
             and item.jump_target == header
-            or item.opname.startswith("POP_JUMP")
-            and destination is not None
-            and destination.opname == "JUMP_BACKWARD"
-            and destination.jump_target in {header, repeat}
         ):
             view[index] = replace(item, jump_target=repeat)
     return view

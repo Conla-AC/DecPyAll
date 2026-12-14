@@ -22,3 +22,37 @@ def mixed_branch_join(items, offsets, begin, otherwise, end, breaks):
         and otherwise < offsets[item.jump_target] <= end
     }
     return next(iter(candidates)) if len(candidates) == 1 else None
+
+
+def branch_falls_through(items, offsets, begin, end):
+    """Follow normal edges to distinguish a terminal suffix from a terminal arm."""
+    pending = [begin]
+    visited = set()
+    while pending:
+        index = pending.pop()
+        if index == end:
+            return True
+        if index in visited or not begin <= index < end:
+            continue
+        visited.add(index)
+        item = items[index]
+        if item.opname in {
+            "RETURN_VALUE",
+            "RETURN_CONST",
+            "RAISE_VARARGS",
+            "RERAISE",
+            "REGION_EXIT",
+        }:
+            continue
+        if item.jump_target is not None:
+            destination = offsets.get(item.jump_target)
+            if destination is not None:
+                pending.append(destination)
+            if item.opname in {
+                "JUMP_FORWARD",
+                "JUMP_BACKWARD",
+                "JUMP_BACKWARD_NO_INTERRUPT",
+            }:
+                continue
+        pending.append(index + 1)
+    return False

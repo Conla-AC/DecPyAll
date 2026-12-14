@@ -13,6 +13,17 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_terminal_suffix_is_not_terminal_arm(self):
+        path = (
+            Path(__file__).resolve().parents[1] / "data/terminal-branch-fixtures.json"
+        )
+        source = json.loads(path.read_text(encoding="utf-8"))["sources"][
+            "_parse_doctype_subset"
+        ]
+        code = compile(source, "fixture.py", "exec", dont_inherit=True)
+        self.assertIsNotNone(verified_source(code, translate(code)))
+        self.assertFalse(verify(code, source.replace("return -1", "return -2")))
+
     def test_iterator_return_ownership(self):
         path = (
             Path(__file__).resolve().parents[1] / "data/iterator-return-fixtures.json"
