@@ -1615,6 +1615,37 @@ def _render(
             if loop_breaks and index - 1 in loop_breaks:
                 if stack:
                     raise DecompilationError("Conditional break has a stack prefix")
+                # A false edge out of an iteration can encode the else-break
+                # of a terminal if/else, rather than an inverted break guard.
+                latch = end
+                while latch < len(instructions) and instructions[latch].opname in {
+                    "EXTENDED_ARG",
+                    "NOT_TAKEN",
+                }:
+                    latch += 1
+                if (
+                    sys.version_info[:2] >= (3, 14)
+                    and op == "POP_JUMP_IF_FALSE"
+                    and loop_head is not None
+                    and latch < len(instructions)
+                    and instructions[latch].opname == "JUMP_BACKWARD"
+                    and instructions[latch].jump_target == loop_head
+                    and offsets.get(instruction.jump_target, -1) >= end
+                ):
+                    body = _render(
+                        instructions,
+                        offsets,
+                        index,
+                        end,
+                        module=module,
+                        private_class=private_class,
+                        loop_head=loop_head,
+                        loop_breaks=loop_breaks,
+                    )
+                    lines.append(f"if {condition}:\n" + _block(body))
+                    lines.append("else:\n    break")
+                    index = end
+                    continue
                 if op == "POP_JUMP_IF_FALSE":
                     condition = f"not ({condition})"
                 elif op == "POP_JUMP_IF_NONE":

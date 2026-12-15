@@ -6,6 +6,41 @@ from dataclasses import replace
 from pydecall.core.errors import DecompilationError
 
 
+def _return_tail_end(items, start, end):
+    """Prove a straight-line load/arithmetic tail leaves one return operand."""
+    depth = 0
+    loads = {
+        "LOAD_CONST",
+        "LOAD_FAST",
+        "LOAD_FAST_BORROW",
+        "LOAD_FAST_CHECK",
+        "LOAD_DEREF",
+        "LOAD_SMALL_INT",
+        "LOAD_COMMON_CONSTANT",
+        "LOAD_FAST_LOAD_FAST",
+        "LOAD_FAST_BORROW_LOAD_FAST_BORROW",
+    }
+    for cursor in range(start, end):
+        item = items[cursor]
+        if item.opname == "RETURN_VALUE":
+            return cursor + 1 if depth == 1 else None
+        if item.opname == "RETURN_CONST":
+            return cursor + 1 if depth == 0 else None
+        if item.opname in loads:
+            if item.stack_fallthrough not in {1, 2}:
+                return None
+        elif item.opname == "LOAD_ATTR":
+            if depth < 1 or item.stack_fallthrough != 0:
+                return None
+        elif item.opname == "BINARY_OP":
+            if depth < 2 or item.stack_fallthrough != -1:
+                return None
+        else:
+            return None
+        depth += item.stack_fallthrough
+    return None
+
+
 def infinite_loop_region(items, marker, end):
     """Locate a candidate constant loop with a terminal unconditional latch."""
     begin = marker + (items[marker].opname in {"NOP", "RESUME"})
@@ -62,28 +97,14 @@ def infinite_loop_region(items, marker, end):
     while finish > begin and items[finish - 1].opname == "EXTENDED_ARG":
         finish -= 1
     if sys.version_info[:2] >= (3, 14) and latch + 1 < end:
-        cursor = latch + 1
-        while cursor < end and items[cursor].opname in {
-            "LOAD_CONST",
-            "LOAD_FAST",
-            "LOAD_FAST_BORROW",
-            "LOAD_FAST_CHECK",
-            "LOAD_DEREF",
-            "LOAD_SMALL_INT",
-            "LOAD_COMMON_CONSTANT",
-        }:
-            cursor += 1
-        if (
-            cursor < end
-            and items[cursor].opname == "RETURN_VALUE"
-            and all(
-                item.opname in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
-                for item in items[cursor + 1 : end]
-            )
+        tail_end = _return_tail_end(items, latch + 1, end)
+        if tail_end is not None and all(
+            item.opname in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+            for item in items[tail_end:end]
         ):
-            # A conditional return may be laid out after the last latch. An
-            # actual break has its own NOP before the post-loop return instead.
-            return begin, cursor + 1, cursor + 1, head
+            # No NOP precedes this tail: preserve the conditional return in
+            # the loop. Actual break tails carry their own NOP marker.
+            return begin, tail_end, tail_end, head
     return begin, finish, latch + 1, head
 
 
@@ -93,19 +114,9 @@ def infinite_return_breaks(items, begin, finish):
     for index in range(begin, finish):
         if items[index].opname != "NOP":
             continue
-        cursor = index + 1
-        while cursor < finish and items[cursor].opname in {
-            "LOAD_CONST",
-            "LOAD_FAST",
-            "LOAD_FAST_CHECK",
-            "LOAD_FAST_BORROW",
-            "LOAD_DEREF",
-            "LOAD_SMALL_INT",
-            "LOAD_COMMON_CONSTANT",
-        }:
-            cursor += 1
-        if cursor < finish and items[cursor].opname in {"RETURN_VALUE", "RETURN_CONST"}:
-            tails.append((index, cursor + 1))
+        tail_end = _return_tail_end(items, index + 1, finish)
+        if tail_end is not None:
+            tails.append((index, tail_end))
     if not tails:
         return None
     signatures = {
