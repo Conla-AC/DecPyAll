@@ -13,6 +13,62 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_protected_handler_and_guarded_finally_components(self):
+        path = (
+            Path(__file__).resolve().parents[1] / "data/protected-handler-fixtures.json"
+        )
+        for name, source in json.loads(path.read_text(encoding="utf-8"))[
+            "sources"
+        ].items():
+            with self.subTest(name=name):
+                code = compile(source, "fixture.py", "exec", dont_inherit=True)
+                self.assertIsNotNone(verified_source(code, translate(code)))
+                self.assertFalse(
+                    verify(
+                        code,
+                        source.replace("close()", "other_close()")
+                        .replace("ready()", "other_ready()")
+                        .replace("flush()", "other_flush()"),
+                    )
+                )
+
+    def test_missing_child_unwind_owner_is_rejected(self):
+        import types
+
+        from pydecall.backends.native import _render
+        from pydecall.backends.protected_handlers import project_protected_handler
+        from pydecall.frontend.instructions import decode_native
+
+        path = (
+            Path(__file__).resolve().parents[1] / "data/protected-handler-fixtures.json"
+        )
+        source = json.loads(path.read_text(encoding="utf-8"))["sources"][
+            "resource_open_body"
+        ]
+        module = compile(source, "fixture.py", "exec", dont_inherit=True)
+        code = next(x for x in module.co_consts if isinstance(x, types.CodeType))
+        decoded = decode_native(code)
+        items, entries = decoded.instructions, decoded.exception_entries
+        targets = sorted({e.target for e in entries if not e.lasti})
+        cleanup = max(
+            e.target for e in entries if e.lasti and targets[0] <= e.start < targets[1]
+        )
+        erased = tuple(
+            e
+            for e in entries
+            if not (e.target == targets[1] and e.start <= cleanup < e.end)
+        )
+        self.assertLess(len(erased), len(entries))
+        offsets = {i.offset: n for n, i in enumerate(items)}
+
+        def render(view, begin, end, *, expression=False):
+            return _render(
+                view, offsets, begin, end, module=False, expression_only=expression
+            )
+
+        self.assertIsNotNone(project_protected_handler(items, entries, render))
+        self.assertIsNone(project_protected_handler(items, erased, render))
+
     def test_loop_return_and_else_break_layouts(self):
         path = Path(__file__).resolve().parents[1] / "data/loop-return-fixtures.json"
         for name, source in json.loads(path.read_text(encoding="utf-8"))[

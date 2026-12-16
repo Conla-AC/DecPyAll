@@ -44,6 +44,17 @@ def render_exception_region(instructions, entries, render):
         )
 
         return render_container_comprehension(instructions, entries, render)
+    from pydecall.backends.protected_handlers import project_protected_handler
+
+    protected = project_protected_handler(instructions, entries, render)
+    if protected is not None:
+        projected, remaining = protected
+        return render_exception_region(projected, remaining, render)
+    from pydecall.backends.finally_regions import project_guarded_finally
+
+    guarded = project_guarded_finally(instructions, entries, render)
+    if guarded is not None:
+        return render(guarded, 0, len(guarded))
     checks = [
         index
         for index, item in enumerate(instructions)

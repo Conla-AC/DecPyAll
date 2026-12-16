@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "scope": "Derived _pyio.open protected try/except/else body with explicit parameter wrapper; entire IOBase.close class wrapper; matching mixed boolean guard. Component proof, not whole _pyio support.",
+  "origin": {
+    "release": "3.12.16",
+    "file": "_pyio.py",
+    "source_sha256": "22a2730be3230802593c75c930387e635809c6d82420e5234ef8d9cd1166ac8d"
+  },
+  "sources": {
+    "resource_open_body": "def f(raw, buffering, binary, updating, creating, writing, appending, reading, encoding, errors, newline, mode):\n    result = raw\n    try:\n        line_buffering = False\n        if buffering == 1 or buffering < 0 and raw.isatty():\n            buffering = -1\n            line_buffering = True\n        if buffering < 0:\n            buffering = DEFAULT_BUFFER_SIZE\n            try:\n                bs = os.fstat(raw.fileno()).st_blksize\n            except (OSError, AttributeError):\n                pass\n            else:\n                if bs > 1:\n                    buffering = bs\n        if buffering < 0:\n            raise ValueError(\"invalid buffering size\")\n        if buffering == 0:\n            if binary:\n                return result\n            raise ValueError(\"can't have unbuffered text I/O\")\n        if updating:\n            buffer = BufferedRandom(raw, buffering)\n        elif creating or writing or appending:\n            buffer = BufferedWriter(raw, buffering)\n        elif reading:\n            buffer = BufferedReader(raw, buffering)\n        else:\n            raise ValueError(\"unknown mode: %r\" % mode)\n        result = buffer\n        if binary:\n            return result\n        encoding = text_encoding(encoding)\n        text = TextIOWrapper(buffer, encoding, errors, newline, line_buffering)\n        result = text\n        text.mode = mode\n        return result\n    except:\n        result.close()\n        raise\n",
+    "guarded_close": "class IOBase:\n    def close(self):\n        \"\"\"Flush and close the IO object.\n\n        This method has no effect if the file is already closed.\n        \"\"\"\n        if not self.__closed:\n            try:\n                self.flush()\n            finally:\n                self.__closed = True\n",
+    "or_and_guard": "def f(a,b,c):\n    if a == 1 or b < 0 and c.ready():\n        b = -1\n        a = True\n    return a,b\n"
+  }
+}

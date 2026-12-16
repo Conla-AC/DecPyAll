@@ -214,6 +214,48 @@ def reduce_boolean_condition(
                     target = offsets.get(instruction.jump_target)
                     scan = index
                     continue
+            if op == "POP_JUMP_IF_TRUE" and item.opname == "POP_JUMP_IF_FALSE":
+                last_index = target - 1 if target is not None else -1
+                if (
+                    last_index >= following
+                    and instructions[last_index].opname == "NOT_TAKEN"
+                ):
+                    last_index -= 1
+                last = (
+                    instructions[last_index] if following <= last_index < end else None
+                )
+                if (
+                    last is not None
+                    and last.opname == "POP_JUMP_IF_FALSE"
+                    and last.jump_target == item.jump_target
+                    and offsets.get(item.jump_target, -1) > target
+                ):
+                    try:
+                        middle = render(
+                            instructions,
+                            offsets,
+                            index,
+                            scan,
+                            module=module,
+                            expression_only=True,
+                        )[0]
+                        right = render(
+                            instructions,
+                            offsets,
+                            following,
+                            last_index,
+                            module=module,
+                            expression_only=True,
+                        )[0]
+                    except (DecompilationError, IndexError):
+                        break
+                    condition = f"({condition} or ({middle} and {right}))"
+                    instruction = last
+                    op = instruction.opname
+                    index = last_index + 1
+                    target = offsets.get(last.jump_target)
+                    scan = index
+                    continue
             if op == "POP_JUMP_IF_FALSE" and item.opname == "POP_JUMP_IF_TRUE":
                 inner_target = offsets.get(item.jump_target)
                 last = None
