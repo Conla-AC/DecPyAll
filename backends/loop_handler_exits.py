@@ -110,8 +110,11 @@ def project_loop_jump_handler(items, entries, render):
     start, stop, first = (
         offsets[v] for v in (primary[0].start, primary[0].end, primary[0].target)
     )
-    cleanup = len(items) - 3
-    if [(i.opname, i.arg) for i in items[cleanup:]] != [
+    if not secondary:
+        return None
+    cleanup = offsets[max(e.target for e in secondary)]
+    finish = cleanup + 3
+    if [(i.opname, i.arg) for i in items[cleanup:finish]] != [
         ("COPY", 3),
         ("POP_EXCEPT", None),
         ("RERAISE", 1),
@@ -138,9 +141,10 @@ def project_loop_jump_handler(items, entries, render):
     if len(tail) != 1 or tail[0].opname not in {"JUMP_BACKWARD", "JUMP_FORWARD"}:
         return None
     join = offsets.get(tail[0].jump_target)
-    if join is None or not stop < join < first:
+    if join is None or not (stop < join < first or join == finish):
         return None
-    latch = join - 1
+    out_of_line = join == finish
+    latch = (first if out_of_line else join) - 1
     while latch > stop and items[latch].opname in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}:
         latch -= 1
     edge = items[latch]
@@ -151,14 +155,19 @@ def project_loop_jump_handler(items, entries, render):
         or not head < start < stop < latch
     ):
         return None
-    if not any(
-        i.opname == "JUMP_FORWARD" and i.jump_target == items[join].offset
-        for i in items[head:latch]
-    ):
-        return None
-    # The ordinary try path must reach a continuation inside this same loop.
-    if (
-        items[stop].opname != "JUMP_FORWARD"
+    if out_of_line:
+        # Cold code holds the handler and its trailer between the latch and
+        # the shared post-loop continuation. Only the handler may enter it.
+        cold = {i.offset for i in items[first:finish]}
+        if any(i.jump_target in cold for i in items[:first] + items[finish:]):
+            return None
+    elif (
+        finish != len(items)
+        or not any(
+            i.opname == "JUMP_FORWARD" and i.jump_target == items[join].offset
+            for i in items[head:latch]
+        )
+        or items[stop].opname != "JUMP_FORWARD"
         or not stop < offsets.get(items[stop].jump_target, -1) <= latch
     ):
         return None
@@ -169,7 +178,7 @@ def project_loop_jump_handler(items, entries, render):
         + block(render(masked, handler.render_start, handler.pop) + ["break"]),
     ]
     projected = list(items)
-    for i in [*range(start, stop), *range(first, len(items))]:
+    for i in [*range(start, stop), *range(first, finish)]:
         projected[i] = replace(
             projected[i], opname="NOP", arg=None, argval=None, jump_target=None
         )

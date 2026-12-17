@@ -14,6 +14,22 @@ def annotate_integer_origins(code, instructions):
         if type(value) is int and index not in used
     ]
     small = [item for item in instructions if item.opname == "LOAD_SMALL_INT"]
+    if len(retained) == 1 and len(small) > 1 and hasattr(code, "co_positions"):
+        # Prefer a unique source span wider than the decimal spelling. The
+        # positions are only a hint for folded expressions, not a proof.
+        positions = tuple(code.co_positions())
+        wider = []
+        for item in small:
+            line, end_line, col, end_col = positions[item.offset // 2]
+            if (
+                line == end_line
+                and col is not None
+                and end_col is not None
+                and end_col - col > len(str(item.argval))
+            ):
+                wider.append(item)
+        if len(wider) == 1:
+            small = wider
     if (
         len(retained) == len(small) == 1
         and retained[0] != small[0].argval

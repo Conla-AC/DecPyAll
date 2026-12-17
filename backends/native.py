@@ -778,7 +778,7 @@ def _render(
 
             if len(stack) < 2:
                 raise DecompilationError("Chained comparison stack underflow")
-            instructions, index, right, operators = chained_statement(
+            instructions, index, operators, operands = chained_statement(
                 instructions,
                 offsets,
                 index - 1,
@@ -794,7 +794,12 @@ def _render(
                 )[0],
             )
             middle, left = stack.pop(), stack.pop()
-            stack.append(f"({left} {operators[0]} {middle} {operators[1]} {right})")
+            chain = f"{left} {operators[0]} {middle}"
+            suffix = "".join(
+                f" {operator} {operand}"
+                for operator, operand in zip(operators[1:], operands, strict=True)
+            )
+            stack.append(f"({chain}{suffix})")
         elif op == "COPY":
             if sys.version_info[:2] >= (3, 14) and stack:
                 from pydecall.backends.builtin_generators import (
@@ -1162,7 +1167,9 @@ def _render(
                 raise DecompilationError("Noncanonical for-loop/break layout")
             from pydecall.backends.loop_bindings import loop_binding
 
-            view, body_start, target_name = loop_binding(instructions, index, stop)
+            view, body_start, target_name = loop_binding(
+                instructions, index, stop, private_class=private_class
+            )
             breaks, join = for_break_regions(
                 view,
                 offsets,
@@ -1545,7 +1552,7 @@ def _render(
             if len(stack) != 1:
                 raise DecompilationError("Unpack assignment stack prefix not modeled")
             instructions, index, target_name = loop_binding(
-                instructions, index - 1, end
+                instructions, index - 1, end, private_class=private_class
             )
             lines.append(f"{target_name} = {stack.pop()}")
         elif op == "BUILD_SLICE":

@@ -203,6 +203,29 @@ class ControlFlowTests(unittest.TestCase):
             verify(original, source.replace("yield from xs", "yield from ys"))
         )
 
+    def test_chained_comparison_with_shared_failure(self):
+        source = """def choose(a, b, c):
+    if a == b == c == 0:
+        value = first()
+    elif a == 1:
+        value = second()
+    else:
+        value = other()
+    return value
+"""
+        original = compile(source, "fixture.py", "exec", dont_inherit=True)
+        self.assertIsNotNone(verified_source(original, translate(original)))
+        self.assertFalse(verify(original, source.replace("c == 0", "c != 0")))
+
+    def test_unpack_with_attribute_target(self):
+        source = """def unpack(owner, get):
+    local, owner.value = get()
+    return local
+"""
+        original = compile(source, "fixture.py", "exec", dont_inherit=True)
+        self.assertIsNotNone(verified_source(original, translate(original)))
+        self.assertFalse(verify(original, source.replace("owner.value", "owner.other")))
+
     def test_control_flow_roundtrips(self):
         path = Path(__file__).resolve().parents[1] / "data/control-flow-fixtures.json"
         catalog = json.loads(path.read_text(encoding="utf-8"))
