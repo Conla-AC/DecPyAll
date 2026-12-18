@@ -26,6 +26,17 @@ def implicit_return_candidate(source, scopes):
             visit_tail(tail.body, "body")
             visit_tail(tail.orelse, "orelse")
             return
+        if (
+            isinstance(tail, ast.Try)
+            and not tail.finalbody
+            and len(tail.orelse) == 1
+            and isinstance(tail.orelse[0], ast.Return)
+        ):
+            # At function exit both the caught and normal paths can fall
+            # through. An explicit else return can reserve a constant slot
+            # that an implicit None return never uses.
+            visit_tail(tail.orelse, "orelse")
+            return
         if not isinstance(tail, ast.Return) or (
             tail.value is not None
             and not (isinstance(tail.value, ast.Constant) and tail.value.value is None)
@@ -36,11 +47,11 @@ def implicit_return_candidate(source, scopes):
             return
         if len(block) == 1:
             if branch == "orelse" and row > 0 and lines[row - 1].strip() == "else:":
-                lines[row - 1] = lines[row] = ""
+                lines[row - 1] = lines[row] = "\n"
             else:
                 lines[row] = " " * tail.col_offset + "pass\n"
         else:
-            lines[row] = ""
+            lines[row] = "\n"
             visit_tail(block[:-1], branch)
         changed = True
 

@@ -6,6 +6,41 @@ from dataclasses import replace
 from pydecall.core.errors import DecompilationError
 
 
+def _return_tail_end(items, start, end):
+    """Prove a straight-line load/arithmetic tail leaves one return operand."""
+    depth = 0
+    loads = {
+        "LOAD_CONST",
+        "LOAD_FAST",
+        "LOAD_FAST_BORROW",
+        "LOAD_FAST_CHECK",
+        "LOAD_DEREF",
+        "LOAD_SMALL_INT",
+        "LOAD_COMMON_CONSTANT",
+        "LOAD_FAST_LOAD_FAST",
+        "LOAD_FAST_BORROW_LOAD_FAST_BORROW",
+    }
+    for cursor in range(start, end):
+        item = items[cursor]
+        if item.opname == "RETURN_VALUE":
+            return cursor + 1 if depth == 1 else None
+        if item.opname == "RETURN_CONST":
+            return cursor + 1 if depth == 0 else None
+        if item.opname in loads:
+            if item.stack_fallthrough not in {1, 2}:
+                return None
+        elif item.opname == "LOAD_ATTR":
+            if depth < 1 or item.stack_fallthrough != 0:
+                return None
+        elif item.opname == "BINARY_OP":
+            if depth < 2 or item.stack_fallthrough != -1:
+                return None
+        else:
+            return None
+        depth += item.stack_fallthrough
+    return None
+
+
 def infinite_loop_region(items, marker, end):
     """Locate a candidate constant loop with a terminal unconditional latch."""
     begin = marker + (items[marker].opname in {"NOP", "RESUME"})
@@ -62,28 +97,14 @@ def infinite_loop_region(items, marker, end):
     while finish > begin and items[finish - 1].opname == "EXTENDED_ARG":
         finish -= 1
     if sys.version_info[:2] >= (3, 14) and latch + 1 < end:
-        cursor = latch + 1
-        while cursor < end and items[cursor].opname in {
-            "LOAD_CONST",
-            "LOAD_FAST",
-            "LOAD_FAST_BORROW",
-            "LOAD_FAST_CHECK",
-            "LOAD_DEREF",
-            "LOAD_SMALL_INT",
-            "LOAD_COMMON_CONSTANT",
-        }:
-            cursor += 1
-        if (
-            cursor < end
-            and items[cursor].opname == "RETURN_VALUE"
-            and all(
-                item.opname in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
-                for item in items[cursor + 1 : end]
-            )
+        tail_end = _return_tail_end(items, latch + 1, end)
+        if tail_end is not None and all(
+            item.opname in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+            for item in items[tail_end:end]
         ):
-            # A conditional return may be laid out after the last latch. An
-            # actual break has its own NOP before the post-loop return instead.
-            return begin, cursor + 1, cursor + 1, head
+            # No NOP precedes this tail: preserve the conditional return in
+            # the loop. Actual break tails carry their own NOP marker.
+            return begin, tail_end, tail_end, head
     return begin, finish, latch + 1, head
 
 
@@ -93,19 +114,9 @@ def infinite_return_breaks(items, begin, finish):
     for index in range(begin, finish):
         if items[index].opname != "NOP":
             continue
-        cursor = index + 1
-        while cursor < finish and items[cursor].opname in {
-            "LOAD_CONST",
-            "LOAD_FAST",
-            "LOAD_FAST_CHECK",
-            "LOAD_FAST_BORROW",
-            "LOAD_DEREF",
-            "LOAD_SMALL_INT",
-            "LOAD_COMMON_CONSTANT",
-        }:
-            cursor += 1
-        if cursor < finish and items[cursor].opname in {"RETURN_VALUE", "RETURN_CONST"}:
-            tails.append((index, cursor + 1))
+        tail_end = _return_tail_end(items, index + 1, finish)
+        if tail_end is not None:
+            tails.append((index, tail_end))
     if not tails:
         return None
     signatures = {
@@ -124,17 +135,11 @@ def while_condition_view(items, begin, end, header, repeat):
     changed and the reconstructed continue must reproduce the original bytecode.
     """
     view = list(items)
-    by_offset = {item.offset: item for item in items}
     for index in range(begin, end):
         item = items[index]
-        destination = by_offset.get(item.jump_target)
         if (
             item.opname in {"JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT"}
             and item.jump_target == header
-            or item.opname.startswith("POP_JUMP")
-            and destination is not None
-            and destination.opname == "JUMP_BACKWARD"
-            and destination.jump_target in {header, repeat}
         ):
             view[index] = replace(item, jump_target=repeat)
     return view
@@ -319,6 +324,27 @@ def for_break_regions(
     """
     breaks = {}
     joins = set()
+    iterator_headers = None
+    exit_owners = None
+
+    def same_owners(candidate):
+        nonlocal iterator_headers, exit_owners
+        if iterator_headers is None:
+            iterator_headers = tuple(
+                item for item in instructions if item.opname == "FOR_ITER"
+            )
+
+        def owners_at(index):
+            return frozenset(
+                owner.offset
+                for owner in iterator_headers
+                if owner.offset < instructions[index].offset < owner.jump_target
+            )
+
+        if exit_owners is None:
+            exit_owners = owners_at(normal_for_exit(instructions, stop, end))
+        return owners_at(candidate) == exit_owners
+
     index = start
     while index < stop:
         item = instructions[index]
@@ -351,6 +377,14 @@ def for_break_regions(
             cleanup_end += 1
         if cleanup_end >= stop:
             break
+        # A discarded statement result can be immediately followed by the
+        # iterator cleanup (e.g. cache.add(x); return True). Only the final
+        # iterator-width pops may describe this loop's break, never the value
+        # of that call while it is still on the expression stack.
+        width = 2 if sys.version_info[:2] >= (3, 15) else 1
+        if item.opname == "POP_TOP" and cleanup_end - index > width:
+            index += 1
+            continue
         following = instructions[cleanup_end]
         if (
             following.opname == "JUMP_BACKWARD"
@@ -414,6 +448,7 @@ def for_break_regions(
                             ]
                         ]
                         == signature
+                        and same_owners(candidate)
                     ]
                     if len(matches) == 1:
                         breaks[index] = tail_end + 1

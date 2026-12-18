@@ -13,6 +13,128 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_protected_handler_and_guarded_finally_components(self):
+        path = (
+            Path(__file__).resolve().parents[1] / "data/protected-handler-fixtures.json"
+        )
+        for name, source in json.loads(path.read_text(encoding="utf-8"))[
+            "sources"
+        ].items():
+            with self.subTest(name=name):
+                code = compile(source, "fixture.py", "exec", dont_inherit=True)
+                self.assertIsNotNone(verified_source(code, translate(code)))
+                self.assertFalse(
+                    verify(
+                        code,
+                        source.replace("close()", "other_close()")
+                        .replace("ready()", "other_ready()")
+                        .replace("flush()", "other_flush()"),
+                    )
+                )
+
+    def test_missing_child_unwind_owner_is_rejected(self):
+        import types
+
+        from pydecall.backends.native import _render
+        from pydecall.backends.protected_handlers import project_protected_handler
+        from pydecall.frontend.instructions import decode_native
+
+        path = (
+            Path(__file__).resolve().parents[1] / "data/protected-handler-fixtures.json"
+        )
+        source = json.loads(path.read_text(encoding="utf-8"))["sources"][
+            "resource_open_body"
+        ]
+        module = compile(source, "fixture.py", "exec", dont_inherit=True)
+        code = next(x for x in module.co_consts if isinstance(x, types.CodeType))
+        decoded = decode_native(code)
+        items, entries = decoded.instructions, decoded.exception_entries
+        targets = sorted({e.target for e in entries if not e.lasti})
+        cleanup = max(
+            e.target for e in entries if e.lasti and targets[0] <= e.start < targets[1]
+        )
+        erased = tuple(
+            e
+            for e in entries
+            if not (e.target == targets[1] and e.start <= cleanup < e.end)
+        )
+        self.assertLess(len(erased), len(entries))
+        offsets = {i.offset: n for n, i in enumerate(items)}
+
+        def render(view, begin, end, *, expression=False):
+            return _render(
+                view, offsets, begin, end, module=False, expression_only=expression
+            )
+
+        self.assertIsNotNone(project_protected_handler(items, entries, render))
+        self.assertIsNone(project_protected_handler(items, erased, render))
+
+    def test_loop_return_and_else_break_layouts(self):
+        path = Path(__file__).resolve().parents[1] / "data/loop-return-fixtures.json"
+        for name, source in json.loads(path.read_text(encoding="utf-8"))[
+            "sources"
+        ].items():
+            with self.subTest(name=name):
+                code = compile(source, "fixture.py", "exec", dont_inherit=True)
+                self.assertIsNotNone(verified_source(code, translate(code)))
+                self.assertFalse(verify(code, source.replace("return ", "return not ")))
+
+    def test_terminal_suffix_is_not_terminal_arm(self):
+        path = (
+            Path(__file__).resolve().parents[1] / "data/terminal-branch-fixtures.json"
+        )
+        source = json.loads(path.read_text(encoding="utf-8"))["sources"][
+            "_parse_doctype_subset"
+        ]
+        code = compile(source, "fixture.py", "exec", dont_inherit=True)
+        self.assertIsNotNone(verified_source(code, translate(code)))
+        self.assertFalse(verify(code, source.replace("return -1", "return -2")))
+
+    def test_iterator_return_ownership(self):
+        path = (
+            Path(__file__).resolve().parents[1] / "data/iterator-return-fixtures.json"
+        )
+        for name, source in json.loads(path.read_text(encoding="utf-8"))[
+            "sources"
+        ].items():
+            with self.subTest(name=name):
+                code = compile(source, "fixture.py", "exec", dont_inherit=True)
+                self.assertIsNotNone(verified_source(code, translate(code)))
+                self.assertFalse(
+                    verify(code, source.replace("return True", "return False"))
+                )
+
+    def test_guarded_generator_contexts(self):
+        path = (
+            Path(__file__).resolve().parents[1]
+            / "data/nonthrowing-context-fixtures.json"
+        )
+        for name, source in json.loads(path.read_text(encoding="utf-8"))[
+            "sources"
+        ].items():
+            with self.subTest(name=name):
+                code = compile(source, "fixture.py", "exec", dont_inherit=True)
+                self.assertIsNotNone(verified_source(code, translate(code)))
+
+    def test_removed_generator_protection_is_rejected(self):
+        import types
+
+        from pydecall.backends.coroutine_regions import prepare_coroutine
+        from pydecall.frontend.instructions import decode_native
+
+        source = "def f(xs):\n    with guard():\n        for x in xs:\n            y = read(x)\n            if y is not None:\n                yield y\n"
+        module = compile(source, "fixture.py", "exec", dont_inherit=True)
+        code = next(x for x in module.co_consts if isinstance(x, types.CodeType))
+        decoded = decode_native(code)
+        wrapper = tuple(
+            e
+            for e in decoded.exception_entries
+            if e.depth == 0 and e.lasti and e.target == decoded.instructions[-2].offset
+        )
+        self.assertLess(len(wrapper), len(decoded.exception_entries))
+        with self.assertRaises(DecompilationError):
+            prepare_coroutine(decoded.instructions, wrapper, frame_kind="generator")
+
     def test_joined_manager_layout_preserves_gate(self):
         from pydecall.validation.source_candidates import joined_with_candidate
 
@@ -80,6 +202,29 @@ class ControlFlowTests(unittest.TestCase):
         self.assertFalse(
             verify(original, source.replace("yield from xs", "yield from ys"))
         )
+
+    def test_chained_comparison_with_shared_failure(self):
+        source = """def choose(a, b, c):
+    if a == b == c == 0:
+        value = first()
+    elif a == 1:
+        value = second()
+    else:
+        value = other()
+    return value
+"""
+        original = compile(source, "fixture.py", "exec", dont_inherit=True)
+        self.assertIsNotNone(verified_source(original, translate(original)))
+        self.assertFalse(verify(original, source.replace("c == 0", "c != 0")))
+
+    def test_unpack_with_attribute_target(self):
+        source = """def unpack(owner, get):
+    local, owner.value = get()
+    return local
+"""
+        original = compile(source, "fixture.py", "exec", dont_inherit=True)
+        self.assertIsNotNone(verified_source(original, translate(original)))
+        self.assertFalse(verify(original, source.replace("owner.value", "owner.other")))
 
     def test_control_flow_roundtrips(self):
         path = Path(__file__).resolve().parents[1] / "data/control-flow-fixtures.json"

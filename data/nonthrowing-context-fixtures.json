@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "scope": "Compile-only identity branch/context generator regressions; no arbitrary exception coverage gaps accepted.",
+  "sources": {
+    "weakset_iter": "class WeakSet:\n    def __iter__(self):\n        with _IterationGuard(self):\n            for itemref in self.data:\n                item = itemref()\n                if item is not None:\n                    # Caveat: the iterator will keep a strong reference to\n                    # `item` until it is resumed or closed.\n                    yield item\n",
+    "guarded_lookup": "def f(xs):\n    with guard():\n        for x in xs:\n            y = read(x)\n            if y is not None:\n                yield y\n"
+  }
+}

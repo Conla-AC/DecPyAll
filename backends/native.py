@@ -778,7 +778,7 @@ def _render(
 
             if len(stack) < 2:
                 raise DecompilationError("Chained comparison stack underflow")
-            instructions, index, right, operators = chained_statement(
+            instructions, index, operators, operands = chained_statement(
                 instructions,
                 offsets,
                 index - 1,
@@ -794,7 +794,12 @@ def _render(
                 )[0],
             )
             middle, left = stack.pop(), stack.pop()
-            stack.append(f"({left} {operators[0]} {middle} {operators[1]} {right})")
+            chain = f"{left} {operators[0]} {middle}"
+            suffix = "".join(
+                f" {operator} {operand}"
+                for operator, operand in zip(operators[1:], operands, strict=True)
+            )
+            stack.append(f"({chain}{suffix})")
         elif op == "COPY":
             if sys.version_info[:2] >= (3, 14) and stack:
                 from pydecall.backends.builtin_generators import (
@@ -1162,7 +1167,9 @@ def _render(
                 raise DecompilationError("Noncanonical for-loop/break layout")
             from pydecall.backends.loop_bindings import loop_binding
 
-            view, body_start, target_name = loop_binding(instructions, index, stop)
+            view, body_start, target_name = loop_binding(
+                instructions, index, stop, private_class=private_class
+            )
             breaks, join = for_break_regions(
                 view,
                 offsets,
@@ -1545,7 +1552,7 @@ def _render(
             if len(stack) != 1:
                 raise DecompilationError("Unpack assignment stack prefix not modeled")
             instructions, index, target_name = loop_binding(
-                instructions, index - 1, end
+                instructions, index - 1, end, private_class=private_class
             )
             lines.append(f"{target_name} = {stack.pop()}")
         elif op == "BUILD_SLICE":
@@ -1615,6 +1622,37 @@ def _render(
             if loop_breaks and index - 1 in loop_breaks:
                 if stack:
                     raise DecompilationError("Conditional break has a stack prefix")
+                # A false edge out of an iteration can encode the else-break
+                # of a terminal if/else, rather than an inverted break guard.
+                latch = end
+                while latch < len(instructions) and instructions[latch].opname in {
+                    "EXTENDED_ARG",
+                    "NOT_TAKEN",
+                }:
+                    latch += 1
+                if (
+                    sys.version_info[:2] >= (3, 14)
+                    and op == "POP_JUMP_IF_FALSE"
+                    and loop_head is not None
+                    and latch < len(instructions)
+                    and instructions[latch].opname == "JUMP_BACKWARD"
+                    and instructions[latch].jump_target == loop_head
+                    and offsets.get(instruction.jump_target, -1) >= end
+                ):
+                    body = _render(
+                        instructions,
+                        offsets,
+                        index,
+                        end,
+                        module=module,
+                        private_class=private_class,
+                        loop_head=loop_head,
+                        loop_breaks=loop_breaks,
+                    )
+                    lines.append(f"if {condition}:\n" + _block(body))
+                    lines.append("else:\n    break")
+                    index = end
+                    continue
                 if op == "POP_JUMP_IF_FALSE":
                     condition = f"not ({condition})"
                 elif op == "POP_JUMP_IF_NONE":
@@ -2183,12 +2221,19 @@ def _render(
                 lines.append(f"if {condition}:\n" + _block(positive))
                 # A terminal true arm permits the remaining region to form an else.
                 # This also preserves the implicit module return in both arms.
-                if tail is not None and (
-                    tail.opname in {"RETURN_VALUE", "RETURN_CONST", "REGION_EXIT"}
-                    or (
-                        tail.opname == "JUMP_BACKWARD" and tail.jump_target == loop_head
+                from pydecall.backends.conditional_regions import branch_falls_through
+
+                if (
+                    tail is not None
+                    and (
+                        tail.opname in {"RETURN_VALUE", "RETURN_CONST", "REGION_EXIT"}
+                        or (
+                            tail.opname == "JUMP_BACKWARD"
+                            and tail.jump_target == loop_head
+                        )
+                        or tail_is_break
                     )
-                    or tail_is_break
+                    and not branch_falls_through(instructions, offsets, index, target)
                 ):
                     negative = _render(
                         instructions,

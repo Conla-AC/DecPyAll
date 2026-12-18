@@ -8,12 +8,61 @@ from pydecall.backends.exception_common import signature as _signature
 from pydecall.core.errors import DecompilationError
 
 
+def _coalesce_iterator_latch(items, entries):
+    """Recognize one try enclosing a for-loop split at its back edge."""
+    primary = [e for e in entries if not e.lasti]
+    if len(primary) != 2:
+        return entries
+    left, right = sorted(primary, key=lambda e: e.start)
+    if (
+        left.depth != 0
+        or right.depth != 0
+        or left.target != right.target
+        or not left.end < right.start < right.end <= left.target
+    ):
+        return entries
+    gap = [
+        i
+        for i in items
+        if left.end <= i.offset < right.start
+        and i.opname not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+    ]
+    if len(gap) == 2:
+        branch = gap.pop(0)
+        if (
+            not branch.opname.startswith("POP_JUMP")
+            or branch.jump_target != right.start
+        ):
+            return entries
+    if len(gap) != 1 or gap[0].opname != "JUMP_BACKWARD" or gap[0].jump_target is None:
+        return entries
+    target = gap[0].jump_target
+    iterator = next((i for i in items if i.offset == target), None)
+    if (
+        iterator is None
+        or iterator.opname != "FOR_ITER"
+        or not left.start <= target < left.end
+        or iterator.jump_target is None
+        or not right.start < iterator.jump_target < right.end
+    ):
+        return entries
+    if any(
+        e is not left and e is not right and e.start < right.start and left.end < e.end
+        for e in entries
+    ):
+        return entries
+    return tuple(e for e in entries if e not in primary) + (
+        left._replace(end=right.end),
+    )
+
+
 def render_exception_region(instructions, entries, render):
     """Use the canonical fast path or a validated flat handler-chain graph.
 
     Nested regions and finally remain unsupported. All synthesized source still
     requires exact exception-table recompilation in the public pipeline.
     """
+    entries = _coalesce_iterator_latch(instructions, entries)
     if any(item.opname == "LOAD_FAST_AND_CLEAR" for item in instructions):
         from pydecall.backends.comprehension_regions import project_comprehension_leaf
 
@@ -44,6 +93,17 @@ def render_exception_region(instructions, entries, render):
         )
 
         return render_container_comprehension(instructions, entries, render)
+    from pydecall.backends.protected_handlers import project_protected_handler
+
+    protected = project_protected_handler(instructions, entries, render)
+    if protected is not None:
+        projected, remaining = protected
+        return render_exception_region(projected, remaining, render)
+    from pydecall.backends.finally_regions import project_guarded_finally
+
+    guarded = project_guarded_finally(instructions, entries, render)
+    if guarded is not None:
+        return render(guarded, 0, len(guarded))
     checks = [
         index
         for index, item in enumerate(instructions)
@@ -209,7 +269,11 @@ def render_exception_region(instructions, entries, render):
             for item in instructions[stop:handler]
             if item.opname not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
         )
-        handled_tail = instructions[pop + 1 : unmatched]
+        handled_tail = tuple(
+            item
+            for item in instructions[pop + 1 : unmatched]
+            if item.opname not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+        )
         prefix = render(instructions, 0, start)
         outside = []
         otherwise = []

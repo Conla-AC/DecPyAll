@@ -142,3 +142,76 @@ def render_finally_region(instructions, entries, render):
         raise DecompilationError(
             f"Exception finally region not implemented: {exc}"
         ) from exc
+
+
+def project_guarded_finally(instructions, entries, render):
+    """Keep an enclosing guard when a linear finalizer has duplicated returns."""
+    if len(entries) != 2:
+        return None
+    primary = [e for e in entries if e.depth == 0 and not e.lasti]
+    secondary = [e for e in entries if e.depth == 1 and e.lasti]
+    if len(primary) != 1 or len(secondary) != 1:
+        return None
+    offsets = {i.offset: n for n, i in enumerate(instructions)}
+    try:
+        p, s = primary[0], secondary[0]
+        start, stop, handler, cleanup = (
+            offsets[v] for v in (p.start, p.end, p.target, s.target)
+        )
+        if not start < stop < handler < cleanup:
+            return None
+        if (
+            s.start != p.target
+            or s.end != s.target
+            or instructions[handler].opname != "PUSH_EXC_INFO"
+        ):
+            return None
+        if [(i.opname, i.arg) for i in instructions[cleanup - 1 : cleanup + 3]] != [
+            ("RERAISE", 0),
+            ("COPY", 3),
+            ("POP_EXCEPT", None),
+            ("RERAISE", 1),
+        ]:
+            return None
+        if cleanup + 3 != len(instructions):
+            return None
+        if any(
+            i.jump_target is not None for i in instructions[handler + 1 : cleanup - 1]
+        ):
+            return None
+        expected = [
+            part for i in instructions[handler + 1 : cleanup - 1] for part in _parts(i)
+        ]
+        boundary, masked = _normal_boundary(instructions, stop, handler, expected)
+        if not any(
+            i.opname.startswith("POP_JUMP")
+            and i.jump_target in offsets
+            and boundary <= offsets[i.jump_target] < handler
+            for i in instructions[:start]
+        ):
+            return None
+        padding = {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+        if any(
+            i.opname
+            not in padding
+            | {"RETURN_CONST", "RETURN_VALUE", "LOAD_CONST", "LOAD_COMMON_CONSTANT"}
+            or i.opname in {"LOAD_CONST", "LOAD_COMMON_CONSTANT", "RETURN_CONST"}
+            and i.argval is not None
+            for i in instructions[boundary:handler]
+        ):
+            return None
+        source = [
+            "try:\n" + block(render(instructions, start, stop)),
+            "finally:\n" + block(render(instructions, handler + 1, cleanup - 1)),
+        ]
+        projected = list(masked)
+        for i in [*range(start, boundary), *range(handler, len(instructions))]:
+            projected[i] = replace(
+                projected[i], opname="NOP", arg=None, argval=None, jump_target=None
+            )
+        projected[start] = replace(
+            projected[start], opname="SOURCE_BLOCK", argval=tuple(source)
+        )
+        return tuple(projected)
+    except (ValueError, KeyError, IndexError, DecompilationError):
+        return None
