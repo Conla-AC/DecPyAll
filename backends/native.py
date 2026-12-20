@@ -1729,7 +1729,11 @@ def _render(
                 ):
                     left_end -= 1
                     right_end -= 1
-                if left_end < target and instructions[end - 1].opname == "RETURN_VALUE":
+                terminal = instructions[end - 1]
+                if left_end < target and (
+                    terminal.opname == "RETURN_VALUE"
+                    or (terminal.opname, terminal.arg) == ("RAISE_VARARGS", 1)
+                ):
                     try:
                         yes = _render(
                             instructions,
@@ -2102,6 +2106,22 @@ def _render(
                     breaks, join = while_break_regions(
                         instructions, offsets, index, target, target, end
                     )
+                    marker = target - 1
+                    if (
+                        join == target
+                        and marker > index
+                        and instructions[marker].opname == "NOP"
+                        and instructions[marker - 1].opname == "JUMP_BACKWARD"
+                        and instructions[marker - 1].jump_target == head
+                        and any(
+                            item.opname.startswith("POP_JUMP")
+                            and item.jump_target == instructions[marker].offset
+                            for item in instructions[index:marker]
+                        )
+                    ):
+                        # The final break falls into the shared exit. Unlike
+                        # an ordinary padding NOP, it is bypassed by the latch.
+                        breaks[marker] = target
                     body = _render(
                         instructions,
                         offsets,

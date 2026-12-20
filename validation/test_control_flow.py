@@ -13,6 +13,17 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_pyio_method_control_flow(self):
+        catalog = (
+            Path(__file__).resolve().parents[1] / "data/pyio-control-flow-fixtures.json"
+        )
+        for name, source in json.loads(catalog.read_text(encoding="utf-8"))[
+            "sources"
+        ].items():
+            with self.subTest(name=name):
+                original = compile(source, "fixture.py", "exec", dont_inherit=True)
+                self.assertIsNotNone(verified_source(original, translate(original)))
+
     def test_protected_handler_and_guarded_finally_components(self):
         path = (
             Path(__file__).resolve().parents[1] / "data/protected-handler-fixtures.json"

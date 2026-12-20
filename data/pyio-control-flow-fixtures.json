@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "scope": "Original methods extracted verbatim with minimal class wrappers; no whole-class or whole-file claim.",
+  "release": "3.12.16",
+  "path": "Lib/_pyio.py",
+  "source_sha256": "22a2730be3230802593c75c930387e635809c6d82420e5234ef8d9cd1166ac8d",
+  "origin_line_ranges": {
+    "IOBase.__del__": [
+      407,
+      430
+    ],
+    "IOBase._checkSeekable": [
+      442,
+      447
+    ],
+    "IOBase._checkReadable": [
+      456,
+      461
+    ],
+    "IOBase._checkWritable": [
+      470,
+      475
+    ],
+    "BufferedReader._readinto": [
+      1163,
+      1209
+    ]
+  },
+  "sources": {
+    "IOBase.__del__": "class IOBase:\n    def __del__(self):\n        \"\"\"Destructor.  Calls close().\"\"\"\n        try:\n            closed = self.closed\n        except AttributeError:\n            # If getting closed fails, then the object is probably\n            # in an unusable state, so ignore.\n            return\n\n        if closed:\n            return\n\n        if _IOBASE_EMITS_UNRAISABLE:\n            self.close()\n        else:\n            # The try/except block is in case this is called at program\n            # exit time, when it's possible that globals have already been\n            # deleted, and then the close() call might fail.  Since\n            # there's nothing we can do about such failures and they annoy\n            # the end users, we suppress the traceback.\n            try:\n                self.close()\n            except:\n                pass\n",
+    "IOBase._checkSeekable": "class IOBase:\n    def _checkSeekable(self, msg=None):\n        \"\"\"Internal: raise UnsupportedOperation if file is not seekable\n        \"\"\"\n        if not self.seekable():\n            raise UnsupportedOperation(\"File or stream is not seekable.\"\n                                       if msg is None else msg)\n",
+    "IOBase._checkReadable": "class IOBase:\n    def _checkReadable(self, msg=None):\n        \"\"\"Internal: raise UnsupportedOperation if file is not readable\n        \"\"\"\n        if not self.readable():\n            raise UnsupportedOperation(\"File or stream is not readable.\"\n                                       if msg is None else msg)\n",
+    "IOBase._checkWritable": "class IOBase:\n    def _checkWritable(self, msg=None):\n        \"\"\"Internal: raise UnsupportedOperation if file is not writable\n        \"\"\"\n        if not self.writable():\n            raise UnsupportedOperation(\"File or stream is not writable.\"\n                                       if msg is None else msg)\n",
+    "BufferedReader._readinto": "class BufferedReader:\n    def _readinto(self, buf, read1):\n        \"\"\"Read data into *buf* with at most one system call.\"\"\"\n\n        self._checkClosed(\"readinto of closed file\")\n\n        # Need to create a memoryview object of type 'b', otherwise\n        # we may not be able to assign bytes to it, and slicing it\n        # would create a new object.\n        if not isinstance(buf, memoryview):\n            buf = memoryview(buf)\n        if buf.nbytes == 0:\n            return 0\n        buf = buf.cast('B')\n\n        written = 0\n        with self._read_lock:\n            while written < len(buf):\n\n                # First try to read from internal buffer\n                avail = min(len(self._read_buf) - self._read_pos, len(buf))\n                if avail:\n                    buf[written:written+avail] = \\\n                        self._read_buf[self._read_pos:self._read_pos+avail]\n                    self._read_pos += avail\n                    written += avail\n                    if written == len(buf):\n                        break\n\n                # If remaining space in callers buffer is larger than\n                # internal buffer, read directly into callers buffer\n                if len(buf) - written > self.buffer_size:\n                    n = self.raw.readinto(buf[written:])\n                    if not n:\n                        break # eof\n                    written += n\n\n                # Otherwise refill internal buffer - unless we're\n                # in read1 mode and already got some data\n                elif not (read1 and written):\n                    if not self._peek_unlocked(1):\n                        break # eof\n\n                # In readinto1 mode, return as soon as we have some data\n                if read1 and written:\n                    break\n\n        return written\n"
+  }
+}

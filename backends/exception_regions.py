@@ -166,6 +166,15 @@ def render_exception_region(instructions, entries, render):
             leaf = None
         if leaf is not None:
             return render(leaf, 0, len(leaf))
+    else:
+        from pydecall.backends.handler_leaves import project_disjoint_terminal_handlers
+
+        try:
+            leaf = project_disjoint_terminal_handlers(instructions, entries, render)
+        except (ValueError, KeyError, IndexError, DecompilationError):
+            leaf = None
+        if leaf is not None:
+            return render(leaf, 0, len(leaf))
     if len(topology.typed_targets) > 1:
         if topology.unwind_targets:
             raise DecompilationError(
