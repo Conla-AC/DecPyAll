@@ -75,6 +75,12 @@ def render_exception_region(instructions, entries, render):
                 else render(projected, 0, len(projected))
             )
     if any(item.opname == "WITH_EXCEPT_START" for item in instructions):
+        from pydecall.backends.context_handlers import project_context_handler
+
+        handler = project_context_handler(instructions, entries, render)
+        if handler is not None:
+            projected, remaining = handler
+            return render_exception_region(projected, remaining, render)
         from pydecall.backends.context_composition import project_context_leaf
         from pydecall.backends.with_regions import render_with_region
 

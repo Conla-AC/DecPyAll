@@ -428,3 +428,60 @@ def joined_with_candidate(source, scopes):
             if line.strip():
                 lines[index] = line[4:]
     return "".join(lines)
+
+
+def loop_literal_return_candidate(source, scopes):
+    """Restore literal returns compiled as iterator disposal and a shared tail."""
+    if not hasattr(ast, "unparse") or len(source) > 1024 * 1024:
+        return None
+    tree = ast.parse(source)
+    parents = _parents(tree)
+    edits = []
+
+    class FindBreaks(ast.NodeVisitor):
+        def __init__(self):
+            self.nodes = []
+
+        def visit_Break(self, node):
+            self.nodes.append(node)
+
+        def skip(self, node):
+            pass
+
+        visit_For = visit_AsyncFor = visit_While = skip
+        visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = skip
+
+    for loop in ast.walk(tree):
+        if (
+            not isinstance(loop, ast.For)
+            or not loop.orelse
+            or _scope(loop, parents) not in scopes
+        ):
+            continue
+        owner, field = parents[loop]
+        suite = getattr(owner, field)
+        position = suite.index(loop)
+        if position + 1 != len(suite) - 1:
+            continue
+        tail = suite[position + 1]
+        if (
+            not isinstance(tail, ast.Return)
+            or not isinstance(tail.value, ast.Tuple)
+            or not all(isinstance(item, ast.Constant) for item in tail.value.elts)
+        ):
+            continue
+        finder = FindBreaks()
+        for stmt in loop.body:
+            finder.visit(stmt)
+        if finder.nodes:
+            edits.append((loop, suite, tail, finder.nodes))
+    if not edits or len(edits) > 8:
+        return None
+    for loop, suite, tail, breaks in edits:
+        for statement in breaks:
+            parent, field = parents[statement]
+            body = getattr(parent, field)
+            body[body.index(statement)] = copy.deepcopy(tail)
+        suite[suite.index(loop) + 1 : suite.index(loop) + 1] = loop.orelse
+        loop.orelse = []
+    return ast.unparse(ast.fix_missing_locations(tree)) + "\n"

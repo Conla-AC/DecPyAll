@@ -121,31 +121,38 @@ def _parse_handlers(instructions, offsets, first, cleanup, render):
         pops = [
             i for i in range(body, following) if instructions[i].opname == "POP_EXCEPT"
         ]
+        failure = following - 4
+        raised_end = following if alias is None else failure
         terminal = next(
             (
-                i
-                for i in reversed(instructions[body:following])
-                if i.opname not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+                item
+                for item in reversed(instructions[body:raised_end])
+                if item.opname not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
             ),
             None,
         )
-        if (
-            not pops
-            and alias is None
-            and terminal is not None
-            and terminal.opname == "RAISE_VARARGS"
-        ):
+        if not pops and terminal is not None and terminal.opname == "RAISE_VARARGS":
             if terminal.arg not in {0, 1, 2}:
                 raise ValueError("Invalid terminal exception raise")
-            _edge(edges, instructions, header, following, cleanup)
+            if alias is None:
+                _edge(edges, instructions, header, following, cleanup)
+            else:
+                if not _erase_matches(instructions, failure, alias, store) or (
+                    instructions[following - 1].opname,
+                    instructions[following - 1].arg,
+                ) != ("RERAISE", 1):
+                    raise ValueError("Raising handler does not erase its alias")
+                _edge(edges, instructions, header, body, cleanup)
+                _edge(edges, instructions, body, failure, failure)
+                _edge(edges, instructions, failure, following, cleanup)
             handlers.append(
                 Handler(
                     heading,
                     body,
                     render_start,
-                    following,
-                    following,
-                    following,
+                    raised_end,
+                    raised_end,
+                    raised_end,
                     False,
                     True,
                 )

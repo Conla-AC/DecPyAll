@@ -456,17 +456,17 @@ def _translate(
                 and item.argval in code.co_freevars
             }
         )
-        globals_ = sorted(
-            {
-                item.argval
-                for item in instructions
-                if item.opname in {"STORE_GLOBAL", "DELETE_GLOBAL"}
-            }
-        )
-        if globals_:
-            lines.insert(0, "global " + ", ".join(globals_))
         if nonlocals:
             lines.insert(0, "nonlocal " + ", ".join(nonlocals))
+    globals_ = sorted(
+        {
+            item.argval
+            for item in instructions
+            if item.opname in {"STORE_GLOBAL", "DELETE_GLOBAL"}
+        }
+    )
+    if globals_:
+        lines.insert(0, "global " + ", ".join(globals_))
     if (
         not module
         and not class_body

@@ -73,6 +73,7 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
         implicit_empty_star_candidate,
         implicit_return_candidate,
         joined_with_candidate,
+        loop_literal_return_candidate,
         terminal_continue_candidate,
         terminal_handler_else_candidates,
     )
@@ -130,6 +131,17 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
                 return candidate
         except (SyntaxError, ValueError):
             continue
+    loop_returns = loop_literal_return_candidate(source, scopes)
+    if loop_returns is not None:
+        try:
+            if sys.version_info[:2] >= (3, 13):
+                from pydecall.backends.class_regions import align_class_lines
+
+                loop_returns = align_class_lines(loop_returns, original)
+            if matches(loop_returns):
+                return loop_returns
+        except (DecompilationError, SyntaxError, ValueError):
+            pass
     if sys.version_info[:2] >= (3, 12):
         return None
     from pydecall.backends.legacy_layout import flatten_else_candidates
