@@ -74,8 +74,18 @@ class _Tuple:
     items: tuple[str, ...]
     constants: tuple | None = None
 
+    breaks: frozenset[int] = frozenset()
+
     def __str__(self) -> str:
-        return "(" + ", ".join(self.items) + ("," if len(self.items) == 1 else "") + ")"
+        spaced = (
+            ", ".join(self.items)
+            if not self.breaks
+            else "".join(
+                ((",\n" if i in self.breaks else ", ") if i else "") + item
+                for i, item in enumerate(self.items)
+            )
+        )
+        return "(" + spaced + ("," if len(self.items) == 1 else "") + ")"
 
 
 @dataclass(frozen=True, slots=True)
@@ -993,7 +1003,16 @@ def _render(
             if op == "BUILD_SET":
                 stack.append(_Set(items))
             elif op == "BUILD_TUPLE":
-                stack.append(_Tuple(items))
+                from pydecall.backends.sequence_regions import tuple_load_breaks
+
+                stack.append(
+                    _Tuple(
+                        items,
+                        breaks=tuple_load_breaks(instructions, index - 1, items)
+                        if instruction.source_line is not None
+                        else frozenset(),
+                    )
+                )
             else:
                 separator = ", "
                 if (

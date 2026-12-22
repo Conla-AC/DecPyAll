@@ -1,6 +1,7 @@
 """Project a proven context leaf while preserving the owners of other regions."""
 
 import sys
+from bisect import bisect_left
 
 from pydecall.core.errors import DecompilationError
 
@@ -9,6 +10,7 @@ PADDING = {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
 
 def project_context_leaf(items, entries, render):
     offsets = {item.offset: index for index, item in enumerate(items)}
+    positions = tuple(offsets)
     owners = {}
     for edge in entries:
         index = offsets[edge.target]
@@ -53,10 +55,12 @@ def project_context_leaf(items, entries, render):
                 continue
             if projected[offsets[edge.target]].opname in PADDING:
                 break
-            if any(
-                item.opname not in PADDING
-                for item in projected
-                if edge.start <= item.offset < edge.end
+            start = bisect_left(positions, edge.start)
+            end = bisect_left(positions, edge.end)
+            current = projected[start:end]
+            if (
+                any(item.opname not in PADDING for item in current)
+                or current == items[start:end]
             ):
                 remaining.append(edge)
         else:
@@ -76,8 +80,11 @@ def project_context_leaf(items, entries, render):
                         and combined[-1].end <= edge.start
                         and all(
                             item.opname in PADDING
-                            for item in projected
-                            if combined[-1].end <= item.offset < edge.start
+                            for item in projected[
+                                bisect_left(positions, combined[-1].end) : bisect_left(
+                                    positions, edge.start
+                                )
+                            ]
                         )
                     ):
                         combined[-1] = combined[-1]._replace(end=edge.end)

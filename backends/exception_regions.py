@@ -197,14 +197,21 @@ def render_exception_region(instructions, entries, render):
         from pydecall.backends.finally_tree import render_finally_tree
 
         return render_finally_tree(instructions, entries, render)
-    if (
-        len(entries) == 2
-        and not checks
-        and (instructions[-4].opname, instructions[-4].arg) == ("RERAISE", 0)
-    ):
-        from pydecall.backends.finally_regions import render_finally_region
+    if len(entries) == 2 and not checks:
+        cursor = len(instructions) - 4
+        while cursor >= 0 and instructions[cursor].opname in {
+            "NOP",
+            "NOT_TAKEN",
+            "EXTENDED_ARG",
+        }:
+            cursor -= 1
+        if cursor >= 0 and (instructions[cursor].opname, instructions[cursor].arg) == (
+            "RERAISE",
+            0,
+        ):
+            from pydecall.backends.finally_regions import render_finally_region
 
-        return render_finally_region(instructions, entries, render)
+            return render_finally_region(instructions, entries, render)
     canonical = len(entries) == 3 and len(checks) == 1
     if canonical:
         branch = instructions[checks[0] + 1]

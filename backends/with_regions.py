@@ -8,6 +8,7 @@ from pydecall.backends.context_exits import (
     find_exit_clone,
     held_parent_exits,
     normal_exit_end,
+    project_none_return_exit,
 )
 from pydecall.backends.exception_common import JUMPS, signature
 from pydecall.backends.loop_bindings import loop_binding
@@ -371,14 +372,24 @@ def render_with_region(items, entries, render, *, project=False):
                     "Parent fallthrough exit clone has another continuation"
                 )
         elif len(tail) == 1 and tail[0].opname in JUMPS:
-            if offsets[tail[0].jump_target] != outside and not (
+            target = offsets[tail[0].jump_target]
+            if target != outside and not (
                 items[normal_cursor].opname in JUMPS
                 and items[normal_cursor].jump_target == tail[0].jump_target
                 and items[normal_cursor].stack_fallthrough
                 == tail[0].stack_fallthrough
                 == 0
             ):
-                raise ValueError("Suppressed exit has another continuation")
+                dropped = (
+                    project_none_return_exit(
+                        view, offsets, body, stop, outside, target, depth
+                    )
+                    if not asynchronous and outside < target < handler
+                    else None
+                )
+                if dropped is None:
+                    raise ValueError("Suppressed exit has another continuation")
+                view, outside = dropped, target
         else:
             keys = [signature(i) for i in tail if i.opname not in padding]
             normal_positions = [
@@ -386,11 +397,19 @@ def render_with_region(items, entries, render, *, project=False):
                 for index in range(outside, handler)
                 if items[index].opname not in padding
             ]
-            if (
-                not keys
-                or len(normal_positions) < len(keys)
-                or [signature(items[i]) for i in normal_positions[-len(keys) :]] != keys
-            ):
+            matches_end = (
+                keys
+                and [signature(items[i]) for i in normal_positions[-len(keys) :]]
+                == keys
+            )
+            matches_terminal = (
+                project
+                and tail
+                and tail[-1].opname in {"RETURN_CONST", "RETURN_VALUE"}
+                and all(i.jump_target is None for i in tail)
+                and [signature(items[i]) for i in normal_positions[: len(keys)]] == keys
+            )
+            if not (matches_end or matches_terminal):
                 raise ValueError("Suppressed continuation differs")
         source = (
             tuple(render(view, body, stop, tail_return=True))

@@ -477,11 +477,28 @@ def loop_literal_return_candidate(source, scopes):
             edits.append((loop, suite, tail, finder.nodes))
     if not edits or len(edits) > 8:
         return None
-    for loop, suite, tail, breaks in edits:
+    # Preserve line boundaries in other expressions: recent compilers depend
+    # on them when combining local loads and stores.
+    lines = source.splitlines(keepends=True)
+    for loop, _suite, tail, breaks in edits:
+        row = loop.orelse[0].lineno - 2
+        while row >= loop.body[-1].end_lineno and not lines[row].strip():
+            row -= 1
+        if row < loop.body[-1].end_lineno or lines[row].strip() != "else:":
+            return None
+        width = loop.orelse[0].col_offset - loop.col_offset
+        terminal = ast.get_source_segment(source, tail)
+        if width <= 0 or terminal is None or "\n" in terminal:
+            return None
+        lines[row] = "\n"
+        for i in range(row + 1, loop.end_lineno):
+            if lines[i].strip():
+                if not lines[i].startswith(" " * width):
+                    return None
+                lines[i] = lines[i][width:]
         for statement in breaks:
-            parent, field = parents[statement]
-            body = getattr(parent, field)
-            body[body.index(statement)] = copy.deepcopy(tail)
-        suite[suite.index(loop) + 1 : suite.index(loop) + 1] = loop.orelse
-        loop.orelse = []
-    return ast.unparse(ast.fix_missing_locations(tree)) + "\n"
+            i = statement.lineno - 1
+            if lines[i].strip() != "break":
+                return None
+            lines[i] = " " * statement.col_offset + terminal + "\n"
+    return "".join(lines)
