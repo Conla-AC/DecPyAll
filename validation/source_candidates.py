@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import copy
+from collections import deque
 
 
 def implicit_return_candidate(source, scopes):
@@ -107,14 +108,18 @@ def terminal_continue_candidate(source):
 
 def _parents(tree):
     result = {}
-    for parent in ast.walk(tree):
+    pending = deque([tree])
+    while pending:
+        parent = pending.popleft()
         for field, value in ast.iter_fields(parent):
             if isinstance(value, list):
                 for child in value:
                     if isinstance(child, ast.AST):
                         result[child] = parent, field
+                        pending.append(child)
             elif isinstance(value, ast.AST):
                 result[value] = parent, field
+                pending.append(value)
     return result
 
 
