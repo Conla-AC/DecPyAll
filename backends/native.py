@@ -4,6 +4,7 @@ from __future__ import annotations
 import __future__
 
 import ast
+import dis
 import inspect
 import keyword
 import sys
@@ -578,7 +579,18 @@ def _render(
                     lines.extend(continuation)
                     index = join
                     continue
-            if op == "NOP" and preserve_leading_nop and not lines:
+            # Folded multi-line defaults can retain a real statement NOP.
+            # Projected class scaffolding keeps its original opcode and must
+            # not acquire an extra pass here.
+            if op == "NOP" and (
+                (preserve_leading_nop and not lines)
+                or (
+                    instruction.opcode == dis.opmap["NOP"]
+                    and index < end
+                    and instructions[index].opname == "LOAD_CONST"
+                    and type(instructions[index].argval) is tuple
+                )
+            ):
                 lines.append("pass")
         if raising_region and op not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}:
             raise DecompilationError("Raising region has an unmodeled continuation")
@@ -2038,6 +2050,13 @@ def _render(
                 index = join
                 continue
             loop_tail_index = target - 1
+            # A try-else continuation may sit beyond the loop's padded exit.
+            # The repeated-condition recognizer still proves both copies.
+            while loop_tail_index > index and instructions[loop_tail_index].opname in {
+                "NOP",
+                "NOT_TAKEN",
+            }:
+                loop_tail_index -= 1
             if (
                 tail is not None
                 and tail.opname == "RETURN_CONST"
