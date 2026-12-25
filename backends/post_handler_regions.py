@@ -118,7 +118,8 @@ def _project_inline_join(
             handler.raising
             or handler.swapped
             or len(tail) != 1
-            or tail[0].opname not in {"JUMP_FORWARD", "JUMP_BACKWARD"}
+            or tail[0].opname
+            not in {"JUMP_FORWARD", "JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT"}
         ):
             return None
         join = offsets.get(tail[0].jump_target)
