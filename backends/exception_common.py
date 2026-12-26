@@ -39,7 +39,13 @@ def block(lines):
 
 
 def signature(instruction):
-    if instruction.opname in {"SOURCE_BLOCK", "RETURN_BLOCK", "RAISE_BLOCK"}:
+    if instruction.opname in {
+        "SOURCE_BLOCK",
+        "RETURN_BLOCK",
+        "RAISE_BLOCK",
+        "SOURCE_WITH",
+        "SOURCE_ASYNC_WITH",
+    }:
         return instruction.opname, tuple(instruction.argval)
     if instruction.opname in {"LOAD_FAST", "LOAD_FAST_BORROW", "LOAD_FAST_CHECK"}:
         return "local", instruction.argval

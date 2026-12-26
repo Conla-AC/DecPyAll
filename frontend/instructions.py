@@ -108,6 +108,9 @@ def decode_native(code: types.CodeType) -> DecodedCode:
                     caches,
                     _native_effect(item.opcode, item.arg, False),
                     _native_effect(item.opcode, item.arg, True) if jump else None,
+                    getattr(item.positions, "lineno", None)
+                    if version >= (3, 13)
+                    else None,
                 )
             )
             index = following

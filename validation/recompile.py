@@ -64,7 +64,8 @@ def verify(original: types.CodeType, source: str) -> bool:
 def verified_source(original: types.CodeType, source: str) -> str | None:
     """Repair bounded source layouts only after an exact mismatch."""
     rebuilt = compile(source, original.co_filename, "exec", dont_inherit=True)
-    if fingerprint(original) == fingerprint(rebuilt):
+    expected = fingerprint(original)
+    if expected == fingerprint(rebuilt):
         return source
     from pydecall.validation.source_candidates import (
         exception_return_candidates,
@@ -72,12 +73,22 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
         implicit_empty_star_candidate,
         implicit_return_candidate,
         joined_with_candidate,
+        loop_literal_return_candidate,
         terminal_continue_candidate,
         terminal_handler_else_candidates,
     )
 
+    tested = {source}
+
+    def matches(candidate):
+        if candidate in tested:
+            return False
+        tested.add(candidate)
+        built = compile(candidate, original.co_filename, "exec", dont_inherit=True)
+        return expected == fingerprint(built)
+
     continued = terminal_continue_candidate(source)
-    if continued is not None and verify(original, continued):
+    if continued is not None and matches(continued):
         return continued
 
     def mismatched_scopes(first, second):
@@ -94,13 +105,13 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
 
     scopes = mismatched_scopes(original, rebuilt)
     empty_star = implicit_empty_star_candidate(source, scopes)
-    if empty_star is not None and verify(original, empty_star):
+    if empty_star is not None and matches(empty_star):
         return empty_star
     joined = joined_with_candidate(empty_star or source, scopes)
-    if joined is not None and verify(original, joined):
+    if joined is not None and matches(joined):
         return joined
     implicit = implicit_return_candidate(source, scopes)
-    if implicit is not None and verify(original, implicit):
+    if implicit is not None and matches(implicit):
         return implicit
     candidates = list(hoisted_return_candidates(source, scopes))
     for base in (
@@ -116,10 +127,21 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
 
             candidate = align_class_lines(candidate, original)
         try:
-            if verify(original, candidate):
+            if matches(candidate):
                 return candidate
         except (SyntaxError, ValueError):
             continue
+    loop_returns = loop_literal_return_candidate(source, scopes)
+    if loop_returns is not None:
+        try:
+            if sys.version_info[:2] >= (3, 13):
+                from pydecall.backends.class_regions import align_class_lines
+
+                loop_returns = align_class_lines(loop_returns, original)
+            if matches(loop_returns):
+                return loop_returns
+        except (DecompilationError, SyntaxError, ValueError):
+            pass
     if sys.version_info[:2] >= (3, 12):
         return None
     from pydecall.backends.legacy_layout import flatten_else_candidates
@@ -127,7 +149,7 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
     for base in [source] + ([continued] if continued is not None else []):
         for candidate in flatten_else_candidates(base):
             try:
-                if verify(original, candidate):
+                if matches(candidate):
                     return candidate
             except (SyntaxError, ValueError):
                 continue

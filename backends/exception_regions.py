@@ -63,6 +63,11 @@ def render_exception_region(instructions, entries, render):
     requires exact exception-table recompilation in the public pipeline.
     """
     entries = _coalesce_iterator_latch(instructions, entries)
+    from pydecall.backends.nested_returns import render_nested_return_handlers
+
+    nested_returns = render_nested_return_handlers(instructions, entries, render)
+    if nested_returns is not None:
+        return nested_returns
     if any(item.opname == "LOAD_FAST_AND_CLEAR" for item in instructions):
         from pydecall.backends.comprehension_regions import project_comprehension_leaf
 
@@ -75,6 +80,12 @@ def render_exception_region(instructions, entries, render):
                 else render(projected, 0, len(projected))
             )
     if any(item.opname == "WITH_EXCEPT_START" for item in instructions):
+        from pydecall.backends.context_handlers import project_context_handler
+
+        handler = project_context_handler(instructions, entries, render)
+        if handler is not None:
+            projected, remaining = handler
+            return render_exception_region(projected, remaining, render)
         from pydecall.backends.context_composition import project_context_leaf
         from pydecall.backends.with_regions import render_with_region
 
@@ -166,6 +177,15 @@ def render_exception_region(instructions, entries, render):
             leaf = None
         if leaf is not None:
             return render(leaf, 0, len(leaf))
+    else:
+        from pydecall.backends.handler_leaves import project_disjoint_terminal_handlers
+
+        try:
+            leaf = project_disjoint_terminal_handlers(instructions, entries, render)
+        except (ValueError, KeyError, IndexError, DecompilationError):
+            leaf = None
+        if leaf is not None:
+            return render(leaf, 0, len(leaf))
     if len(topology.typed_targets) > 1:
         if topology.unwind_targets:
             raise DecompilationError(
@@ -182,14 +202,21 @@ def render_exception_region(instructions, entries, render):
         from pydecall.backends.finally_tree import render_finally_tree
 
         return render_finally_tree(instructions, entries, render)
-    if (
-        len(entries) == 2
-        and not checks
-        and (instructions[-4].opname, instructions[-4].arg) == ("RERAISE", 0)
-    ):
-        from pydecall.backends.finally_regions import render_finally_region
+    if len(entries) == 2 and not checks:
+        cursor = len(instructions) - 4
+        while cursor >= 0 and instructions[cursor].opname in {
+            "NOP",
+            "NOT_TAKEN",
+            "EXTENDED_ARG",
+        }:
+            cursor -= 1
+        if cursor >= 0 and (instructions[cursor].opname, instructions[cursor].arg) == (
+            "RERAISE",
+            0,
+        ):
+            from pydecall.backends.finally_regions import render_finally_region
 
-        return render_finally_region(instructions, entries, render)
+            return render_finally_region(instructions, entries, render)
     canonical = len(entries) == 3 and len(checks) == 1
     if canonical:
         branch = instructions[checks[0] + 1]

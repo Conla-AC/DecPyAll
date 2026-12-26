@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "scope": "Original BufferedWriter.write extracted verbatim inside a minimal class wrapper.",
+  "release": "3.12.16",
+  "path": "Lib/_pyio.py",
+  "source_sha256": "22a2730be3230802593c75c930387e635809c6d82420e5234ef8d9cd1166ac8d",
+  "origin_line_ranges": {
+    "BufferedWriter.write": [
+      1249,
+      1275
+    ]
+  },
+  "sources": {
+    "BufferedWriter.write": "class BufferedWriter:\n    def write(self, b):\n        if isinstance(b, str):\n            raise TypeError(\"can't write str to binary stream\")\n        with self._write_lock:\n            if self.closed:\n                raise ValueError(\"write to closed file\")\n            # XXX we can implement some more tricks to try and avoid\n            # partial writes\n            if len(self._write_buf) > self.buffer_size:\n                # We're full, so let's pre-flush the buffer.  (This may\n                # raise BlockingIOError with characters_written == 0.)\n                self._flush_unlocked()\n            before = len(self._write_buf)\n            self._write_buf.extend(b)\n            written = len(self._write_buf) - before\n            if len(self._write_buf) > self.buffer_size:\n                try:\n                    self._flush_unlocked()\n                except BlockingIOError as e:\n                    if len(self._write_buf) > self.buffer_size:\n                        # We've hit the buffer_size. We have to accept a partial\n                        # write and cut back our buffer.\n                        overage = len(self._write_buf) - self.buffer_size\n                        written -= overage\n                        self._write_buf = self._write_buf[:self.buffer_size]\n                        raise BlockingIOError(e.errno, e.strerror, written)\n            return written\n"
+  }
+}

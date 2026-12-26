@@ -18,6 +18,7 @@ class Instruction:
     cache_entries: int | None
     stack_fallthrough: int | None
     stack_taken: int | None
+    source_line: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -67,17 +67,24 @@ def render_finally_region(instructions, entries, render):
         )
         cleanup = len(instructions) - 3
         reraising = cleanup - 1
+        while reraising > handler and instructions[reraising].opname in {
+            "NOP",
+            "NOT_TAKEN",
+            "EXTENDED_ARG",
+        }:
+            reraising -= 1
         if (
             not start < stop <= handler < reraising
             or instructions[handler].opname != "PUSH_EXC_INFO"
-            or [(item.opname, item.arg) for item in instructions[reraising:]]
-            != [("RERAISE", 0), ("COPY", 3), ("POP_EXCEPT", None), ("RERAISE", 1)]
-            or (secondary[0].start, secondary[0].end, secondary[0].target)
-            != (
-                instructions[handler].offset,
-                instructions[cleanup].offset,
-                instructions[cleanup].offset,
-            )
+            or (instructions[reraising].opname, instructions[reraising].arg)
+            != ("RERAISE", 0)
+            or [(item.opname, item.arg) for item in instructions[cleanup:]]
+            != [("COPY", 3), ("POP_EXCEPT", None), ("RERAISE", 1)]
+            or secondary[0].start != instructions[handler].offset
+            or secondary[0].target != instructions[cleanup].offset
+            or not instructions[reraising + 1].offset
+            <= secondary[0].end
+            <= instructions[cleanup].offset
         ):
             raise ValueError("Finally unwind graph does not match canonical cleanup")
         branched = any(
@@ -85,6 +92,8 @@ def render_finally_region(instructions, entries, render):
             for item in instructions[handler + 1 : reraising]
         )
         if branched and stop != handler:
+            if reraising + 1 != cleanup:
+                raise ValueError("Branched finalizer has projected unwind padding")
             from pydecall.backends.finally_branches import render_branched_finally
 
             return render_branched_finally(

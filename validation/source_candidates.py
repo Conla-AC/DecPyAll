@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import copy
+from collections import deque
 
 
 def implicit_return_candidate(source, scopes):
@@ -107,14 +108,18 @@ def terminal_continue_candidate(source):
 
 def _parents(tree):
     result = {}
-    for parent in ast.walk(tree):
+    pending = deque([tree])
+    while pending:
+        parent = pending.popleft()
         for field, value in ast.iter_fields(parent):
             if isinstance(value, list):
                 for child in value:
                     if isinstance(child, ast.AST):
                         result[child] = parent, field
+                        pending.append(child)
             elif isinstance(value, ast.AST):
                 result[value] = parent, field
+                pending.append(value)
     return result
 
 
@@ -427,4 +432,78 @@ def joined_with_candidate(source, scopes):
             line = lines[index]
             if line.strip():
                 lines[index] = line[4:]
+    return "".join(lines)
+
+
+def loop_literal_return_candidate(source, scopes):
+    """Restore literal returns compiled as iterator disposal and a shared tail."""
+    if not hasattr(ast, "unparse") or len(source) > 1024 * 1024:
+        return None
+    tree = ast.parse(source)
+    parents = _parents(tree)
+    edits = []
+
+    class FindBreaks(ast.NodeVisitor):
+        def __init__(self):
+            self.nodes = []
+
+        def visit_Break(self, node):
+            self.nodes.append(node)
+
+        def skip(self, node):
+            pass
+
+        visit_For = visit_AsyncFor = visit_While = skip
+        visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = skip
+
+    for loop in ast.walk(tree):
+        if (
+            not isinstance(loop, ast.For)
+            or not loop.orelse
+            or _scope(loop, parents) not in scopes
+        ):
+            continue
+        owner, field = parents[loop]
+        suite = getattr(owner, field)
+        position = suite.index(loop)
+        if position + 1 != len(suite) - 1:
+            continue
+        tail = suite[position + 1]
+        if (
+            not isinstance(tail, ast.Return)
+            or not isinstance(tail.value, ast.Tuple)
+            or not all(isinstance(item, ast.Constant) for item in tail.value.elts)
+        ):
+            continue
+        finder = FindBreaks()
+        for stmt in loop.body:
+            finder.visit(stmt)
+        if finder.nodes:
+            edits.append((loop, suite, tail, finder.nodes))
+    if not edits or len(edits) > 8:
+        return None
+    # Preserve line boundaries in other expressions: recent compilers depend
+    # on them when combining local loads and stores.
+    lines = source.splitlines(keepends=True)
+    for loop, _suite, tail, breaks in edits:
+        row = loop.orelse[0].lineno - 2
+        while row >= loop.body[-1].end_lineno and not lines[row].strip():
+            row -= 1
+        if row < loop.body[-1].end_lineno or lines[row].strip() != "else:":
+            return None
+        width = loop.orelse[0].col_offset - loop.col_offset
+        terminal = ast.get_source_segment(source, tail)
+        if width <= 0 or terminal is None or "\n" in terminal:
+            return None
+        lines[row] = "\n"
+        for i in range(row + 1, loop.end_lineno):
+            if lines[i].strip():
+                if not lines[i].startswith(" " * width):
+                    return None
+                lines[i] = lines[i][width:]
+        for statement in breaks:
+            i = statement.lineno - 1
+            if lines[i].strip() != "break":
+                return None
+            lines[i] = " " * statement.col_offset + terminal + "\n"
     return "".join(lines)

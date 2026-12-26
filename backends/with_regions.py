@@ -1,12 +1,14 @@
 """Recover one context-manager region with exact synchronous or await cleanup."""
 
 import sys
+from bisect import bisect_left
 from dataclasses import replace
 
 from pydecall.backends.context_exits import (
     find_exit_clone,
     held_parent_exits,
     normal_exit_end,
+    project_none_return_exit,
 )
 from pydecall.backends.exception_common import JUMPS, signature
 from pydecall.backends.loop_bindings import loop_binding
@@ -35,6 +37,10 @@ def render_with_region(items, entries, render, *, project=False):
             if len({(e.target, e.depth, e.lasti) for e in ordered}) != 1:
                 raise ValueError("Multiple context cleanup owners")
             heights = None
+            incoming = {
+                item.jump_target for item in items if item.jump_target is not None
+            }
+            positions = tuple(offsets)
 
             def safe_gap(item):
                 nonlocal heights
@@ -45,10 +51,18 @@ def render_with_region(items, entries, render, *, project=False):
                 )
                 if item.opname == "JUMP_BACKWARD":
                     return internal and item.stack_fallthrough == item.stack_taken == 0
-                if (
-                    item.opname not in {"POP_JUMP_IF_NONE", "POP_JUMP_IF_NOT_NONE"}
-                    or not internal
-                ):
+                index = offsets[item.offset]
+                compares_identity = item.opname in {
+                    "POP_JUMP_IF_NONE",
+                    "POP_JUMP_IF_NOT_NONE",
+                }
+                tests_bool = (
+                    item.opname in {"POP_JUMP_IF_TRUE", "POP_JUMP_IF_FALSE"}
+                    and index > 0
+                    and items[index - 1].opname == "TO_BOOL"
+                    and item.offset not in incoming
+                )
+                if not internal or not (compares_identity or tests_bool):
                     return False
                 if heights is None:
                     from pydecall.backends.coroutine_regions import _normal_heights
@@ -59,7 +73,6 @@ def render_with_region(items, entries, render, *, project=False):
                         if instruction.opname == "RESUME" and instruction.arg == 0
                     )
                     heights = _normal_heights(items, offsets, begin, entries)
-                index = offsets[item.offset]
                 depth = heights.get(index)
                 return (
                     depth is not None
@@ -72,8 +85,11 @@ def render_with_region(items, entries, render, *, project=False):
             for left, right in zip(ordered, ordered[1:], strict=False):
                 if left.end > right.start or any(
                     not safe_gap(item)
-                    for item in items
-                    if left.end <= item.offset < right.start
+                    for item in items[
+                        bisect_left(positions, left.end) : bisect_left(
+                            positions, right.start
+                        )
+                    ]
                 ):
                     raise ValueError("Context protection has executable gap")
             merged = ordered[0]._replace(end=ordered[-1].end)
@@ -125,6 +141,28 @@ def render_with_region(items, entries, render, *, project=False):
             alias, body, view = "", start + 1, items
         else:
             view, body, alias = loop_binding(items, start, stop)
+        latch = stop
+        while latch < handler and items[latch].opname in padding:
+            latch += 1
+        branch = stop - 1
+        while branch >= body and items[branch].opname in padding:
+            branch -= 1
+        if (
+            branch >= body
+            and latch < handler - 1
+            and items[latch].opname == "JUMP_BACKWARD"
+            and items[latch].jump_target in offsets
+            and body <= offsets[items[latch].jump_target] < stop
+            and items[latch].stack_fallthrough == items[latch].stack_taken == 0
+            and items[branch].opname.startswith("POP_JUMP")
+            and items[branch].jump_target == items[latch + 1].offset
+        ):
+            # The normal with-exit can follow an unprotected loop latch.
+            exit_end = normal_exit_end(
+                items, latch + 1, depth, asynchronous=asynchronous
+            )
+            if exit_end <= handler:
+                stop = latch + 1
         exit_start = stop
         while exit_start < handler and items[exit_start].opname in {
             "NOP",
@@ -334,14 +372,24 @@ def render_with_region(items, entries, render, *, project=False):
                     "Parent fallthrough exit clone has another continuation"
                 )
         elif len(tail) == 1 and tail[0].opname in JUMPS:
-            if offsets[tail[0].jump_target] != outside and not (
+            target = offsets[tail[0].jump_target]
+            if target != outside and not (
                 items[normal_cursor].opname in JUMPS
                 and items[normal_cursor].jump_target == tail[0].jump_target
                 and items[normal_cursor].stack_fallthrough
                 == tail[0].stack_fallthrough
                 == 0
             ):
-                raise ValueError("Suppressed exit has another continuation")
+                dropped = (
+                    project_none_return_exit(
+                        view, offsets, body, stop, outside, target, depth
+                    )
+                    if not asynchronous and outside < target < handler
+                    else None
+                )
+                if dropped is None:
+                    raise ValueError("Suppressed exit has another continuation")
+                view, outside = dropped, target
         else:
             keys = [signature(i) for i in tail if i.opname not in padding]
             normal_positions = [
@@ -349,11 +397,19 @@ def render_with_region(items, entries, render, *, project=False):
                 for index in range(outside, handler)
                 if items[index].opname not in padding
             ]
-            if (
-                not keys
-                or len(normal_positions) < len(keys)
-                or [signature(items[i]) for i in normal_positions[-len(keys) :]] != keys
-            ):
+            matches_end = (
+                keys
+                and [signature(items[i]) for i in normal_positions[-len(keys) :]]
+                == keys
+            )
+            matches_terminal = (
+                project
+                and tail
+                and tail[-1].opname in {"RETURN_CONST", "RETURN_VALUE"}
+                and all(i.jump_target is None for i in tail)
+                and [signature(items[i]) for i in normal_positions[: len(keys)]] == keys
+            )
+            if not (matches_end or matches_terminal):
                 raise ValueError("Suppressed continuation differs")
         source = (
             tuple(render(view, body, stop, tail_return=True))
