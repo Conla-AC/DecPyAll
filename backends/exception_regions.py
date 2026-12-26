@@ -63,6 +63,11 @@ def render_exception_region(instructions, entries, render):
     requires exact exception-table recompilation in the public pipeline.
     """
     entries = _coalesce_iterator_latch(instructions, entries)
+    from pydecall.backends.nested_returns import render_nested_return_handlers
+
+    nested_returns = render_nested_return_handlers(instructions, entries, render)
+    if nested_returns is not None:
+        return nested_returns
     if any(item.opname == "LOAD_FAST_AND_CLEAR" for item in instructions):
         from pydecall.backends.comprehension_regions import project_comprehension_leaf
 

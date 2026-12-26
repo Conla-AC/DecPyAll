@@ -13,6 +13,38 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_nested_return_unwind_identity(self):
+        import types
+
+        from pydecall.backends.nested_returns import render_nested_return_handlers
+        from pydecall.frontend.instructions import decode_native
+
+        catalog = (
+            Path(__file__).resolve().parents[1] / "data/control-flow-fixtures.json"
+        )
+        source = json.loads(catalog.read_text())["sources"][
+            "nested_typed_attribute_returns"
+        ]
+        original = compile(source, "fixture.py", "exec", dont_inherit=True)
+        self.assertTrue(verify(original, translate(original)))
+        function = next(c for c in original.co_consts if isinstance(c, types.CodeType))
+        decoded = decode_native(function)
+
+        def reject_render(*args, **kwargs):
+            self.fail("Rendered a nested return before proving its unwind edges")
+
+        for index, edge in enumerate(decoded.exception_entries):
+            if not edge.lasti:
+                continue
+            with self.subTest(edge=index):
+                changed = list(decoded.exception_entries)
+                changed[index] = edge._replace(depth=edge.depth + 1)
+                self.assertIsNone(
+                    render_nested_return_handlers(
+                        decoded.instructions, tuple(changed), reject_render
+                    )
+                )
+
     def test_pyio_method_control_flow(self):
         catalog = (
             Path(__file__).resolve().parents[1] / "data/pyio-control-flow-fixtures.json"
