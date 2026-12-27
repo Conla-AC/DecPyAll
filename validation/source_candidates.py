@@ -4,7 +4,76 @@ from __future__ import annotations
 
 import ast
 import copy
+import dis
+import types
 from collections import deque
+
+
+def folded_power_candidates(original, source):
+    """Try a folded expression only after literal source fails full verification."""
+    if len(source) > 1024 * 1024:
+        return
+    powers = {}
+    pending = [original]
+    while pending:
+        code = pending.pop()
+        pending.extend(c for c in code.co_consts if isinstance(c, types.CodeType))
+        if not hasattr(code, "co_positions"):
+            continue
+        positions = None
+        for item in dis.get_instructions(code):
+            value = item.argval
+            if (
+                item.opname != "LOAD_CONST"
+                or type(value) is not int
+                or value <= 255
+                or value & (value - 1)
+                or value.bit_length() > 129
+            ):
+                continue
+            if positions is None:
+                positions = tuple(code.co_positions())
+            line, end_line, col, end_col = positions[item.offset // 2]
+            if (
+                line == end_line
+                and col is not None
+                and end_col is not None
+                and end_col - col < len(str(value))
+            ):
+                powers[value] = value.bit_length() - 1
+    if not powers:
+        return
+    tree = ast.parse(source)
+    lines = source.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    edits = []
+    for node in ast.walk(tree):
+        if (
+            not isinstance(node, ast.Constant)
+            or type(node.value) is not int
+            or node.value not in powers
+        ):
+            continue
+        if node.lineno != node.end_lineno:
+            continue
+        text = lines[node.lineno - 1]
+        start = starts[node.lineno - 1] + len(text.encode()[: node.col_offset].decode())
+        end = starts[node.lineno - 1] + len(
+            text.encode()[: node.end_col_offset].decode()
+        )
+        edits.append((start, end, f"(2 ** {powers[node.value]})"))
+        if len(edits) > 8:
+            return
+    groups = [edits] + [[edit] for edit in edits] if len(edits) > 1 else [edits]
+    for group in groups:
+        if not group:
+            continue
+        candidate = source
+        for start, end, expression in sorted(group, reverse=True):
+            candidate = candidate[:start] + expression + candidate[end:]
+        yield candidate
 
 
 def implicit_return_candidate(source, scopes):

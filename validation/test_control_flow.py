@@ -13,6 +13,45 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_disjoint_finalizer_rejects_foreign_owners(self):
+        import types
+
+        from pydecall.backends.finally_leaves import project_disjoint_finalizer
+        from pydecall.frontend.instructions import decode_native
+
+        catalog = (
+            Path(__file__).resolve().parents[1] / "data/control-flow-fixtures.json"
+        )
+        source = json.loads(catalog.read_text())["sources"][
+            "disjoint_finalizer_handler"
+        ]
+        original = compile(source, "fixture.py", "exec", dont_inherit=True)
+        self.assertTrue(verify(original, translate(original)))
+        function = next(c for c in original.co_consts if isinstance(c, types.CodeType))
+        decoded = decode_native(function)
+        first, other = sorted(
+            (edge for edge in decoded.exception_entries if not edge.lasti),
+            key=lambda edge: edge.start,
+        )
+
+        def reject_render(*args, **kwargs):
+            self.fail("Projected a finalizer overlapping another exception owner")
+
+        for changed_edge in [
+            other._replace(start=first.start),
+            other._replace(target=first.start),
+        ]:
+            with self.subTest(edge=changed_edge):
+                changed = tuple(
+                    changed_edge if edge == other else edge
+                    for edge in decoded.exception_entries
+                )
+                self.assertIsNone(
+                    project_disjoint_finalizer(
+                        decoded.instructions, changed, reject_render
+                    )
+                )
+
     def test_nested_return_unwind_identity(self):
         import types
 

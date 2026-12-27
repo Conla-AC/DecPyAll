@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from pydecall.backends.exception_common import block
+from pydecall.backends.exception_common import block, signature
 from pydecall.backends.exception_graph import _merged, _parse_handlers
 
 
@@ -48,9 +48,27 @@ def project_terminal_handler(items, entries, render):
             for item in items[:start]
         )
     )
+    normal_tail = [
+        item
+        for item in items[stop:first]
+        if item.opname not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+    ]
+    composed_terminal = (
+        normal_tail
+        and normal_tail[-1].opname in {"RETURN_VALUE", "RETURN_CONST"}
+        and (
+            any(item.opname == "SOURCE_BLOCK" for item in normal_tail)
+            or any(
+                item.opname.startswith("POP_JUMP")
+                and item.jump_target is not None
+                and item.jump_target >= items[stop].offset
+                for item in items[:start]
+            )
+        )
+    )
     if not all(
         h.raising
-        or (loop_terminal or conditional_terminal)
+        or (loop_terminal or conditional_terminal or composed_terminal)
         and masked[h.end - 1].opname in {"RETURN_VALUE", "RETURN_CONST"}
         for h in handlers
     ):
@@ -60,6 +78,70 @@ def project_terminal_handler(items, entries, render):
     )
     if actual != expected:
         return None
+    if composed_terminal:
+        normal_positions = [
+            i
+            for i in range(stop, first)
+            if items[i].opname not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+        ]
+        joins = set()
+        for h in handlers:
+            tail = [
+                i
+                for i in items[h.continuation : h.end]
+                if i.opname not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+            ]
+            if h.raising or h.swapped or not tail or len(normal_positions) < len(tail):
+                break
+            suffix = next(
+                (
+                    normal_positions[i : i + len(tail)]
+                    for i in range(len(normal_positions) - len(tail) + 1)
+                    if [
+                        signature(items[j]) for j in normal_positions[i : i + len(tail)]
+                    ]
+                    == [signature(item) for item in tail]
+                ),
+                None,
+            )
+            if suffix is None:
+                break
+            joins.add(suffix[0])
+        else:
+            if len(joins) == 1:
+                join = joins.pop()
+                if not any(
+                    item.jump_target is not None
+                    and items[start].offset < item.jump_target < items[join].offset
+                    for item in items[:start]
+                ):
+                    source = ["try:\n" + block(render(items, start, stop))]
+                    source.extend(
+                        h.heading + "\n" + block(render(masked, h.render_start, h.pop))
+                        for h in handlers
+                    )
+                    earlier = [i for i in normal_positions if i < join]
+                    otherwise_end = join
+                    if len(earlier) >= len(tail) and [
+                        signature(items[i]) for i in earlier[-len(tail) :]
+                    ] == [signature(i) for i in tail]:
+                        otherwise_end = earlier[-len(tail)]
+                    otherwise = render(items, stop, otherwise_end)
+                    if otherwise:
+                        source.append("else:\n" + block(otherwise))
+                    projected = list(items)
+                    for i in [*range(start, join), *range(first, len(items))]:
+                        projected[i] = replace(
+                            projected[i],
+                            opname="NOP",
+                            arg=None,
+                            argval=None,
+                            jump_target=None,
+                        )
+                    projected[start] = replace(
+                        projected[start], opname="SOURCE_BLOCK", argval=tuple(source)
+                    )
+                    return tuple(projected)
     source = ["try:\n" + block(render(items, start, stop))]
     source.extend(
         h.heading + "\n" + block(render(masked, h.render_start, h.end))

@@ -17,7 +17,7 @@ from pydecall.core.compat import zip
 from pydecall.core.errors import DecompilationError
 
 
-def render_with_region(items, entries, render, *, project=False):
+def render_with_region(items, entries, render, *, project=False, preceding_handlers=()):
     if sys.version_info[:2] == (3, 11):
         from pydecall.backends.historical_with import render_historical_with
 
@@ -232,7 +232,16 @@ def render_with_region(items, entries, render, *, project=False):
                 cursor = outside + 1
                 while cursor < handler and items[cursor].opname in padding:
                     cursor += 1
-                if cursor < handler:
+                # A completed return can precede the cold handler of an
+                # independent earlier try. Its original owner remains present
+                # in the caller's exception graph and must not be erased as
+                # a duplicate context exit.
+                preceding_handler = project and any(
+                    edge.target == items[cursor].offset
+                    and edge.end <= items[anchor].offset
+                    for edge in preceding_handlers
+                )
+                if cursor < handler and not preceding_handler:
                     after_clone = normal_exit_end(
                         items, cursor, depth, asynchronous=asynchronous
                     )

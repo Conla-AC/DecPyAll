@@ -1,5 +1,6 @@
-"""Recognize compiler-guarded any/all generator calls; exact verification follows."""
+"""Recognize compiler-guarded builtin generator calls; exact verification follows."""
 
+import dis
 import types
 
 
@@ -7,7 +8,16 @@ def guarded_generator_fallback(items, copy, end):
     if copy < 1 or copy + 4 >= end:
         return None
     name = items[copy - 1]
+    expected_builtin = (
+        "tuple" if name.argval == "tuple" else f"<built-in function {name.argval}>"
+    )
     copied, common, compared, branch = items[copy : copy + 4]
+    constants = getattr(dis, "_common_constants", ())
+    common_value = (
+        constants[common.arg]
+        if type(common.arg) is int and 0 <= common.arg < len(constants)
+        else common.argval
+    )
     if (
         name.opname
         not in {
@@ -17,11 +27,13 @@ def guarded_generator_fallback(items, copy, end):
             "LOAD_FAST_CHECK",
             "LOAD_DEREF",
         }
-        or name.argval not in {"any", "all"}
+        or name.argval not in {"any", "all", "tuple"}
         or copied.opname != "COPY"
         or copied.arg != 1
         or common.opname != "LOAD_COMMON_CONSTANT"
-        or common.argrepr != f"<built-in function {name.argval}>"
+        or common.argrepr != expected_builtin
+        or name.argval == "tuple"
+        and common_value is not tuple
         or compared.opname != "IS_OP"
         or compared.arg != 0
         or branch.opname != "POP_JUMP_IF_FALSE"

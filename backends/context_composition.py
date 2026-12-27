@@ -46,7 +46,17 @@ def project_context_leaf(items, entries, render):
         from pydecall.backends.with_regions import render_with_region
 
         try:
-            projected = render_with_region(items, local, render, project=True)
+            projected = render_with_region(
+                items,
+                local,
+                render,
+                project=True,
+                preceding_handlers=tuple(
+                    edge
+                    for edge in entries
+                    if edge not in selected and not edge.lasti and edge.depth == 0
+                ),
+            )
         except DecompilationError:
             continue
         remaining = []

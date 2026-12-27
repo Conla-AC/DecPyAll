@@ -87,6 +87,16 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
         built = compile(candidate, original.co_filename, "exec", dont_inherit=True)
         return expected == fingerprint(built)
 
+    if sys.version_info[:2] >= (3, 12):
+        from pydecall.validation.source_candidates import folded_power_candidates
+
+        for candidate in folded_power_candidates(original, source):
+            try:
+                if matches(candidate):
+                    return candidate
+            except (SyntaxError, ValueError):
+                continue
+
     continued = terminal_continue_candidate(source)
     if continued is not None and matches(continued):
         return continued
@@ -113,15 +123,20 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
     implicit = implicit_return_candidate(source, scopes)
     if implicit is not None and matches(implicit):
         return implicit
-    candidates = list(hoisted_return_candidates(source, scopes))
-    for base in (
-        [source]
-        + ([continued] if continued is not None else [])
-        + ([implicit] if implicit is not None else [])
-    ):
-        candidates.extend(exception_return_candidates(base, scopes))
-        candidates.extend(terminal_handler_else_candidates(base, scopes))
-    for candidate in candidates:
+
+    def candidates():
+        # Generate candidates as they are checked. Large files must not pay for
+        # every deep AST copy before the first candidate is accepted or rejected.
+        yield from hoisted_return_candidates(source, scopes)
+        for base in (
+            [source]
+            + ([continued] if continued is not None else [])
+            + ([implicit] if implicit is not None else [])
+        ):
+            yield from exception_return_candidates(base, scopes)
+            yield from terminal_handler_else_candidates(base, scopes)
+
+    for candidate in candidates():
         if sys.version_info[:2] >= (3, 13):
             from pydecall.backends.class_regions import align_class_lines
 

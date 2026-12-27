@@ -135,11 +135,27 @@ def _project_inline_join(
         return None
     join = joins.pop()
     source = ["try:\n" + block(render(items, start, stop)), *bodies]
-    otherwise = render(items, stop, join)
+    external_arm = any(
+        stop < offsets.get(item.jump_target, -1) < join for item in items[:start]
+    )
+    normal_stop = stop
+    while normal_stop < join and items[normal_stop].opname in padding:
+        normal_stop += 1
+    if external_arm and not (
+        items[normal_stop].opname == "JUMP_FORWARD"
+        and items[normal_stop].jump_target == items[join].offset
+    ):
+        return None
+    # An enclosing if may enter its else arm between the normal jump and
+    # the common continuation. That arm belongs to the enclosing graph.
+    otherwise = [] if external_arm else render(items, stop, join)
     if otherwise:
         source.append("else:\n" + block(otherwise))
     projected = list(items)
-    for index in [*range(start, join), *range(first, cleanup + 3)]:
+    for index in [
+        *range(start, stop if external_arm else join),
+        *range(first, cleanup + 3),
+    ]:
         projected[index] = replace(
             projected[index], opname="NOP", arg=None, argval=None, jump_target=None
         )

@@ -19,6 +19,10 @@
     "comprehension_in_context": "def f(xs,cm):\n    with cm:\n        a=[x for x in xs]\n    return a\n",
     "comprehension_in_handler_region": "def f(xs):\n    try:\n        a=[x for x in xs]\n    except LookupError:\n        return None\n    return a\n",
     "guarded_handler_else_while": "def f(active):\n    if active:\n        try:\n            cursor = fetch()\n        except LookupError:\n            pass\n        else:\n            while cursor:\n                if stop(cursor):\n                    break\n                cursor = next_cursor(cursor)\n        consume()\n    return finish()\n",
-    "nested_typed_attribute_returns": "def f(obj):\n    try:\n        return obj.primary\n    except LookupError:\n        try:\n            return obj.secondary\n        except AttributeError:\n            return False\n"
+    "nested_typed_attribute_returns": "def f(obj):\n    try:\n        return obj.primary\n    except LookupError:\n        try:\n            return obj.secondary\n        except AttributeError:\n            return False\n",
+    "prior_handler_context_return": "def f(cm):\n    try:\n        value = fetch()\n    except LookupError:\n        value = fallback()\n    with cm as stream:\n        return stream.read() if value else None\n",
+    "disjoint_finalizer_handler": "def f():\n    try:\n        value = fetch()\n    finally:\n        cleanup()\n    try:\n        consume(value)\n    except LookupError:\n        pass\n",
+    "guarded_break_before_alternate": "def f(active, xs):\n    if active:\n        while True:\n            try:\n                work()\n            except LookupError:\n                break\n    elif other():\n        for value in xs:\n            consume(value)\n    return finish()\n",
+    "guarded_generator_tuple_else": "def f(active, xs):\n    if active:\n        try:\n            value = tuple(int(x) for x in xs)\n        except ValueError:\n            value = ()\n    else:\n        value = ()\n    return value\n"
   }
 }

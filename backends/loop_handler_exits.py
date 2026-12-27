@@ -6,6 +6,22 @@ from pydecall.backends.exception_common import block, signature
 from pydecall.backends.exception_graph import _merged, _parse_handlers
 
 
+def _guarded_loop_head(items, offsets, start, stop):
+    head = offsets.get(items[stop].jump_target)
+    if items[stop].opname != "JUMP_BACKWARD" or head is None or head >= start:
+        return None
+    if any(
+        item.opname not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
+        for item in items[head:start]
+    ) or not any(
+        item.opname.startswith("POP_JUMP")
+        and item.jump_target == items[stop + 1].offset
+        for item in items[:head]
+    ):
+        return None
+    return head
+
+
 def project_loop_break_handler(items, entries, render):
     primary = [e for e in entries if not e.lasti]
     secondary = [e for e in entries if e.lasti]
@@ -84,15 +100,27 @@ def project_loop_break_handler(items, entries, render):
         )
     if len(joins) != 1:
         return None
+    join = joins.pop()
+    head = _guarded_loop_head(items, offsets, start, stop)
     source = ["try:\n" + block(render(items, start, stop)), *bodies]
+    if head is not None:
+        source = ["while True:\n" + block(source)]
     projected = list(items)
-    for i in [*range(start, stop), *range(first, len(items))]:
+    for i in [
+        *range(start if head is None else head, stop + int(head is not None)),
+        *range(first, len(items)),
+    ]:
         projected[i] = replace(
             projected[i], opname="NOP", arg=None, argval=None, jump_target=None
         )
-    projected[start] = replace(
-        projected[start], opname="SOURCE_BLOCK", argval=tuple(source)
+    source_start = start if head is None else head
+    projected[source_start] = replace(
+        projected[source_start], opname="SOURCE_BLOCK", argval=tuple(source)
     )
+    if head is not None:
+        projected[stop] = replace(
+            items[stop], opname="JUMP_FORWARD", jump_target=items[join].offset
+        )
     return tuple(projected)
 
 
@@ -138,13 +166,22 @@ def project_loop_jump_handler(items, entries, render):
         for i in items[handler.continuation : handler.end]
         if i.opname not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
     ]
-    if len(tail) != 1 or tail[0].opname not in {"JUMP_BACKWARD", "JUMP_FORWARD"}:
+    if len(tail) != 1 or tail[0].opname not in {
+        "JUMP_BACKWARD",
+        "JUMP_FORWARD",
+        "JUMP_BACKWARD_NO_INTERRUPT",
+    }:
         return None
     join = offsets.get(tail[0].jump_target)
     if join is None or not (stop < join < first or join == finish):
         return None
     out_of_line = join == finish
     latch = (first if out_of_line else join) - 1
+    direct_guarded_latch = (
+        not out_of_line and _guarded_loop_head(items, offsets, start, stop) is not None
+    )
+    if direct_guarded_latch:
+        latch = stop
     while latch > stop and items[latch].opname in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}:
         latch -= 1
     edge = items[latch]
@@ -152,7 +189,7 @@ def project_loop_jump_handler(items, entries, render):
     if (
         edge.opname != "JUMP_BACKWARD"
         or head is None
-        or not head < start < stop < latch
+        or not head < start < stop <= latch
     ):
         return None
     if out_of_line:
@@ -161,7 +198,7 @@ def project_loop_jump_handler(items, entries, render):
         cold = {i.offset for i in items[first:finish]}
         if any(i.jump_target in cold for i in items[:first] + items[finish:]):
             return None
-    elif (
+    elif not direct_guarded_latch and (
         finish != len(items)
         or not any(
             i.opname == "JUMP_FORWARD" and i.jump_target == items[join].offset
@@ -177,12 +214,24 @@ def project_loop_jump_handler(items, entries, render):
         + "\n"
         + block(render(masked, handler.render_start, handler.pop) + ["break"]),
     ]
+    if direct_guarded_latch:
+        source = ["while True:\n" + block(source)]
     projected = list(items)
-    for i in [*range(start, stop), *range(first, finish)]:
+    for i in [
+        *range(
+            head if direct_guarded_latch else start, stop + int(direct_guarded_latch)
+        ),
+        *range(first, finish),
+    ]:
         projected[i] = replace(
             projected[i], opname="NOP", arg=None, argval=None, jump_target=None
         )
-    projected[start] = replace(
-        projected[start], opname="SOURCE_BLOCK", argval=tuple(source)
+    source_start = head if direct_guarded_latch else start
+    projected[source_start] = replace(
+        projected[source_start], opname="SOURCE_BLOCK", argval=tuple(source)
     )
+    if direct_guarded_latch:
+        projected[stop] = replace(
+            items[stop], opname="JUMP_FORWARD", jump_target=items[join].offset
+        )
     return tuple(projected)
