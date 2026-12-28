@@ -123,6 +123,13 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
     implicit = implicit_return_candidate(source, scopes)
     if implicit is not None and matches(implicit):
         return implicit
+    if implicit is not None and sys.version_info[:2] >= (3, 12):
+        for candidate in folded_power_candidates(original, implicit):
+            try:
+                if matches(candidate):
+                    return candidate
+            except (SyntaxError, ValueError):
+                continue
 
     def candidates():
         # Generate candidates as they are checked. Large files must not pay for

@@ -20,6 +20,14 @@ def folded_power_candidates(original, source):
         pending.extend(c for c in code.co_consts if isinstance(c, types.CodeType))
         if not hasattr(code, "co_positions"):
             continue
+        if not any(
+            type(value) is int
+            and value > 255
+            and not value & (value - 1)
+            and value.bit_length() <= 129
+            for value in code.co_consts
+        ):
+            continue
         positions = None
         for item in dis.get_instructions(code):
             value = item.argval
@@ -38,7 +46,7 @@ def folded_power_candidates(original, source):
                 line == end_line
                 and col is not None
                 and end_col is not None
-                and end_col - col < len(str(value))
+                and end_col - col != len(str(value))
             ):
                 powers[value] = value.bit_length() - 1
     if not powers:

@@ -1471,11 +1471,27 @@ def _render(
                 )
             else:
                 args = [str(arg) for arg in arguments]
+                breaks = frozenset()
+                if op == "CALL_KW" and keyword_names:
+                    from pydecall.backends.sequence_regions import tuple_load_breaks
+
+                    breaks = tuple_load_breaks(
+                        instructions, index - 2, tuple(args[-len(keyword_names) :])
+                    )
                 if keyword_names:
                     begin = len(args) - len(keyword_names)
                     for position, name in enumerate(keyword_names, begin):
                         args[position] = name + "=" + args[position]
-                stack.append(f"{function}({', '.join(args)})")
+                joined = ", ".join(
+                    (
+                        "\n"
+                        if position - (len(args) - len(keyword_names or ())) in breaks
+                        else ""
+                    )
+                    + arg
+                    for position, arg in enumerate(args)
+                )
+                stack.append(f"{function}({joined})")
             keyword_names = None
         elif op == "MAP_ADD":
             item, key = stack.pop(), stack.pop()
