@@ -13,6 +13,31 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_extended_await_cleanup_target_is_checked(self):
+        import types
+        from dataclasses import replace
+
+        from pydecall.backends.coroutine_regions import prepare_coroutine
+        from pydecall.frontend.instructions import decode_native
+
+        path = Path(__file__).resolve().parents[1] / "data/control-flow-fixtures.json"
+        source = json.loads(path.read_text())["sources"]["extended_await_cleanup"]
+        code = compile(source, "fixture.py", "exec", dont_inherit=True)
+        function = next(c for c in code.co_consts if isinstance(c, types.CodeType))
+        decoded = decode_native(function)
+        items = list(decoded.instructions)
+        cleanup = next(
+            i for i, item in enumerate(items) if item.opname == "CLEANUP_THROW"
+        )
+        cursor = cleanup + 1
+        self.assertEqual(items[cursor].opname, "EXTENDED_ARG")
+        while items[cursor].opname == "EXTENDED_ARG":
+            cursor += 1
+        self.assertTrue(verify(code, translate(code)))
+        items[cursor] = replace(items[cursor], jump_target=items[cursor].offset)
+        with self.assertRaises(DecompilationError):
+            prepare_coroutine(tuple(items), decoded.exception_entries)
+
     def test_disjoint_finalizer_rejects_foreign_owners(self):
         import types
 

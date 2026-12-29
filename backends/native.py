@@ -861,9 +861,14 @@ def _render(
                     name = name[len(prefix) :]
                 lines.append(f"({stack.pop()}).{name} {operator} {right}")
                 continue
-            from pydecall.backends.assignment_regions import assignment_chain
+            from pydecall.backends.assignment_regions import (
+                assignment_chain,
+                attribute_assignment_chain,
+            )
 
-            chain = assignment_chain(instructions, index - 1, end)
+            chain = attribute_assignment_chain(
+                instructions, index - 1, end, private_class
+            ) or assignment_chain(instructions, index - 1, end)
             if chain is not None:
                 if instruction.arg != 1 or len(stack) != 1:
                     raise DecompilationError("Assignment chain stack not balanced")

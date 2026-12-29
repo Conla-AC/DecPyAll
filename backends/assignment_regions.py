@@ -8,6 +8,56 @@ from pydecall.core.errors import DecompilationError
 _STORES = {"STORE_FAST", "STORE_NAME", "STORE_GLOBAL", "STORE_DEREF"}
 
 
+def attribute_assignment_chain(items, begin, end, private_class=None):
+    """Keep a single RHS and ordered local/attribute targets in a COPY1 chain."""
+    targets, cursor, attributes = [], begin, False
+    prefix = "_" + private_class.lstrip("_") if private_class else ""
+    for _ in range(32):
+        copied = cursor < end and items[cursor].opname == "COPY"
+        if copied:
+            if items[cursor].arg != 1:
+                return None
+            cursor += 1
+        elif not targets:
+            return None
+        if cursor >= end:
+            return None
+        item = items[cursor]
+        if item.opname in _STORES:
+            name = item.argval
+            if type(name) is not str or not name.isidentifier():
+                return None
+            cursor += 1
+        elif (
+            item.opname in {"LOAD_FAST", "LOAD_FAST_BORROW", "LOAD_FAST_CHECK"}
+            and cursor + 1 < end
+            and items[cursor + 1].opname == "STORE_ATTR"
+        ):
+            owner, attribute = item.argval, items[cursor + 1].argval
+            if not all(type(v) is str and v.isidentifier() for v in (owner, attribute)):
+                return None
+            if (
+                prefix
+                and attribute.startswith(prefix + "__")
+                and not attribute.endswith("__")
+            ):
+                attribute = attribute[len(prefix) :]
+            name = f"({owner}).{attribute}"
+            attributes = True
+            cursor += 2
+        else:
+            return None
+        targets.append(name)
+        if not copied:
+            interior = {i.offset for i in items[begin + 1 : cursor]}
+            if not attributes or any(
+                i.jump_target in interior for i in items[:begin] + items[cursor:]
+            ):
+                return None
+            return tuple(targets), cursor
+    return None
+
+
 def subscript_pair(items, begin, end, render):
     """Recover two target evaluations after both RHS values were produced."""
     targets, cursor = [], begin
