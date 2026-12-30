@@ -114,6 +114,19 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
         return scopes or {first.co_name}
 
     scopes = mismatched_scopes(original, rebuilt)
+    from pydecall.validation.source_candidates import constant_loop_break_candidate
+
+    loop_breaks = constant_loop_break_candidate(source, scopes)
+    if loop_breaks is not None:
+        try:
+            if sys.version_info[:2] >= (3, 13):
+                from pydecall.backends.class_regions import align_class_lines
+
+                loop_breaks = align_class_lines(loop_breaks, original)
+            if matches(loop_breaks):
+                return loop_breaks
+        except (DecompilationError, SyntaxError, ValueError):
+            pass
     empty_star = implicit_empty_star_candidate(source, scopes)
     if empty_star is not None and matches(empty_star):
         return empty_star

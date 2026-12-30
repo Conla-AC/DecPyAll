@@ -64,9 +64,18 @@ def align_class_lines(source: str, original: types.CodeType) -> str:
     for current, desired in sorted(sites):
         padding = desired - current - added
         if padding < 0:
-            raise DecompilationError(
-                "Class source-line layout cannot be preserved exactly"
-            )
+            # A bounded source repair may consume reserved blank separators.
+            # Only immediately preceding blank lines can be removed; executable
+            # statements and string literals are never compacted.
+            needed = -padding
+            at = current - 1 + added
+            if at < needed or any(line.strip() for line in lines[at - needed : at]):
+                raise DecompilationError(
+                    "Class source-line layout cannot be preserved exactly"
+                )
+            del lines[at - needed : at]
+            added -= needed
+            padding = 0
         lines[current - 1 + added : current - 1 + added] = ["\n"] * padding
         added += padding
     return "".join(lines)

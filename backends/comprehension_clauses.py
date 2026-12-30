@@ -154,6 +154,19 @@ def render_inline_clauses(items, offsets, heads, append, render):
                 begin = destination
             else:
                 raise ValueError("Comprehension filter escapes its own clause")
+        # A separate target store and following local load on different source
+        # lines must not become STORE_FAST_LOAD_FAST when rendered on one line.
+        binding = head + 1
+        if (
+            sys.version_info[:2] >= (3, 13)
+            and items[binding].opname == "STORE_FAST"
+            and items[binding + 1].opname
+            in {"LOAD_FAST", "LOAD_FAST_BORROW", "LOAD_FAST_CHECK"}
+            and items[binding].source_line is not None
+            and items[binding + 1].source_line is not None
+            and items[binding].source_line != items[binding + 1].source_line
+        ):
+            target = "\n" + target + "\n"
         clauses.append((target, iterable, tuple(filters)))
         if level + 1 < len(loops):
             iterable = render(view, begin, finish, expression=True)[0]

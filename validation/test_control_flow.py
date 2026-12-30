@@ -13,6 +13,34 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_class_alignment_only_compacts_blank_separators(self):
+        from pydecall.backends.class_regions import align_class_lines
+
+        source = "class A:\n    pass\n\nclass B:\n    pass\n"
+        code = compile(source, "fixture.py", "exec", dont_inherit=True)
+        padded = source.replace("\nclass B:", "\n\nclass B:")
+        repaired = align_class_lines(padded, code)
+        self.assertTrue(verify(code, repaired))
+        if sys.version_info[:2] >= (3, 13):
+            self.assertEqual(repaired.splitlines().index("class B:"), 3)
+            with self.assertRaises(DecompilationError):
+                align_class_lines(
+                    "class A:\n    x = 1\n    y = 2\n    z = 3\nclass B:\n    pass\n",
+                    code,
+                )
+
+    def test_constant_loop_candidate_respects_boundaries(self):
+        from pydecall.validation.source_candidates import constant_loop_break_candidate
+
+        for source in (
+            "def f():\n    while True:\n        with guard():\n            return None\n",
+            "def f():\n    while True:\n        try:\n            return None\n        finally:\n            finish()\n",
+            "def f():\n    while True:\n        while active():\n            return None\n",
+            "def f():\n    while True:\n        try:\n            return None\n        except* ValueError:\n            pass\n        finally:\n            finish()\n",
+        ):
+            with self.subTest(source=source):
+                self.assertIsNone(constant_loop_break_candidate(source, {"f"}))
+
     def test_extended_await_cleanup_target_is_checked(self):
         import types
         from dataclasses import replace

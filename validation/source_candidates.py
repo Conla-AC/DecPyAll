@@ -512,6 +512,82 @@ def joined_with_candidate(source, scopes):
     return "".join(lines)
 
 
+def constant_loop_break_candidate(source, scopes):
+    """Try final constant-loop exits without unparsing unrelated source."""
+    if len(source) > 1024 * 1024:
+        return None
+    tree = ast.parse(source)
+    lines = source.splitlines(keepends=True)
+    changes = []
+    loops = []
+
+    class Returns(ast.NodeVisitor):
+        def visit_Return(self, node):
+            if (
+                node.value is None
+                or isinstance(node.value, ast.Constant)
+                and node.value.value is None
+            ) and node.lineno == node.end_lineno:
+                if lines[node.lineno - 1].strip() in {"return", "return None"}:
+                    changes.append(node)
+
+        def skip(self, node):
+            pass
+
+        visit_For = visit_AsyncFor = visit_While = skip
+        visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = skip
+
+        def visit_Try(self, node):
+            if not node.finalbody:
+                self.generic_visit(node)
+
+        visit_TryStar = visit_Try
+        visit_With = visit_AsyncWith = skip
+
+    for function in ast.walk(tree):
+        if (
+            not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+            or function.name not in scopes
+        ):
+            continue
+        loop = function.body[-1] if function.body else None
+        if not (
+            isinstance(loop, ast.While)
+            and not loop.orelse
+            and isinstance(loop.test, ast.Constant)
+            and loop.test.value in (True, 1)
+        ):
+            continue
+        for statement in loop.body:
+            Returns().visit(statement)
+        loops.append(loop)
+    if not 1 <= len(changes) <= 16:
+        return None
+    for node in changes:
+        lines[node.lineno - 1] = " " * node.col_offset + "break\n"
+    # A renderer can place a normal suite after a terminal except. Put that
+    # suite back in else without unparsing unrelated line-sensitive code.
+    edits = []
+    for loop in loops:
+        first = loop.body[0]
+        if not (
+            isinstance(first, ast.Try)
+            and first.handlers
+            and not first.finalbody
+            and not first.orelse
+            and len(loop.body) > 1
+            and all(handler.body[-1] in changes for handler in first.handlers)
+        ):
+            continue
+        edits.append((first.end_lineno, loop.end_lineno, first.col_offset))
+    for start, end, indent in sorted(edits, reverse=True):
+        for index in range(start, end):
+            if lines[index].strip():
+                lines[index] = "    " + lines[index]
+        lines.insert(start, " " * indent + "else:\n")
+    return "".join(lines)
+
+
 def loop_literal_return_candidate(source, scopes):
     """Restore literal returns compiled as iterator disposal and a shared tail."""
     if not hasattr(ast, "unparse") or len(source) > 1024 * 1024:
