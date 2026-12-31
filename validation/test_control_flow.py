@@ -13,6 +13,68 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_candidate_ast_reuse_preserves_outputs_and_tree(self):
+        import ast
+
+        from pydecall.validation import source_candidates as candidates
+
+        path = Path(__file__).resolve().parents[1] / "data/control-flow-fixtures.json"
+        catalog = json.loads(path.read_text())["sources"]
+        examples = {
+            name: catalog[name]
+            for name in (
+                "terminal_loop_handler_else",
+                "multiline_nested_comprehension",
+                "keyword_load_lines_and_implicit_return",
+            )
+        }
+        examples["copy_mutation_paths"] = (
+            "def f():\n    try:\n        work()\n    except LookupError:\n        pass\n"
+            "    else:\n        return second()\n    return False\n"
+            "def g(flag):\n    if flag:\n        return first()\n    else:\n        return second()\n"
+            "def h():\n    try:\n        work()\n    except LookupError:\n        return None\n    after()\n"
+        )
+        for name, source in examples.items():
+            tree = ast.parse(source)
+            before = ast.dump(tree, include_attributes=True)
+            scopes = {
+                n.name
+                for n in ast.walk(tree)
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            }
+            for helper in (
+                candidates.implicit_return_candidate,
+                candidates.implicit_empty_star_candidate,
+                candidates.joined_with_candidate,
+                candidates.constant_loop_break_candidate,
+                candidates.loop_literal_return_candidate,
+            ):
+                with self.subTest(name=name, helper=helper.__name__):
+                    self.assertEqual(
+                        helper(source, scopes), helper(source, scopes, _tree=tree)
+                    )
+                    self.assertEqual(before, ast.dump(tree, include_attributes=True))
+            for helper in (
+                candidates.hoisted_return_candidates,
+                candidates.exception_return_candidates,
+                candidates.terminal_handler_else_candidates,
+            ):
+                self.assertEqual(
+                    list(helper(source, scopes)),
+                    list(helper(source, scopes, _tree=tree)),
+                )
+                self.assertEqual(before, ast.dump(tree, include_attributes=True))
+            self.assertEqual(
+                candidates.terminal_continue_candidate(source),
+                candidates.terminal_continue_candidate(source, _tree=tree),
+            )
+            code = compile(source, "fixture.py", "exec", dont_inherit=True)
+            self.assertEqual(
+                list(candidates.folded_power_candidates(code, source)),
+                list(candidates.folded_power_candidates(code, source, _tree=tree)),
+            )
+            self.assertEqual(before, ast.dump(tree, include_attributes=True))
+
     def test_class_alignment_only_compacts_blank_separators(self):
         from pydecall.backends.class_regions import align_class_lines
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import struct
 import sys
 import types
@@ -79,6 +80,19 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
     )
 
     tested = {source}
+    parsed = {}
+
+    def tree_for(text):
+        # Local to one verification: retain at most four bounded, read-only ASTs.
+        # Candidate variants have separate keys; no tree survives the request.
+        if len(text) > 1024 * 1024:
+            return None
+        if text not in parsed:
+            tree = ast.parse(text)
+            if len(parsed) < 4:
+                parsed[text] = tree
+            return tree
+        return parsed[text]
 
     def matches(candidate):
         if candidate in tested:
@@ -90,14 +104,16 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
     if sys.version_info[:2] >= (3, 12):
         from pydecall.validation.source_candidates import folded_power_candidates
 
-        for candidate in folded_power_candidates(original, source):
+        for candidate in folded_power_candidates(
+            original, source, _tree=tree_for(source)
+        ):
             try:
                 if matches(candidate):
                     return candidate
             except (SyntaxError, ValueError):
                 continue
 
-    continued = terminal_continue_candidate(source)
+    continued = terminal_continue_candidate(source, _tree=tree_for(source))
     if continued is not None and matches(continued):
         return continued
 
@@ -116,7 +132,7 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
     scopes = mismatched_scopes(original, rebuilt)
     from pydecall.validation.source_candidates import constant_loop_break_candidate
 
-    loop_breaks = constant_loop_break_candidate(source, scopes)
+    loop_breaks = constant_loop_break_candidate(source, scopes, _tree=tree_for(source))
     if loop_breaks is not None:
         try:
             if sys.version_info[:2] >= (3, 13):
@@ -127,17 +143,21 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
                 return loop_breaks
         except (DecompilationError, SyntaxError, ValueError):
             pass
-    empty_star = implicit_empty_star_candidate(source, scopes)
+    empty_star = implicit_empty_star_candidate(source, scopes, _tree=tree_for(source))
     if empty_star is not None and matches(empty_star):
         return empty_star
-    joined = joined_with_candidate(empty_star or source, scopes)
+    joined = joined_with_candidate(
+        empty_star or source, scopes, _tree=tree_for(empty_star or source)
+    )
     if joined is not None and matches(joined):
         return joined
-    implicit = implicit_return_candidate(source, scopes)
+    implicit = implicit_return_candidate(source, scopes, _tree=tree_for(source))
     if implicit is not None and matches(implicit):
         return implicit
     if implicit is not None and sys.version_info[:2] >= (3, 12):
-        for candidate in folded_power_candidates(original, implicit):
+        for candidate in folded_power_candidates(
+            original, implicit, _tree=tree_for(implicit)
+        ):
             try:
                 if matches(candidate):
                     return candidate
@@ -147,14 +167,16 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
     def candidates():
         # Generate candidates as they are checked. Large files must not pay for
         # every deep AST copy before the first candidate is accepted or rejected.
-        yield from hoisted_return_candidates(source, scopes)
+        yield from hoisted_return_candidates(source, scopes, _tree=tree_for(source))
         for base in (
             [source]
             + ([continued] if continued is not None else [])
             + ([implicit] if implicit is not None else [])
         ):
-            yield from exception_return_candidates(base, scopes)
-            yield from terminal_handler_else_candidates(base, scopes)
+            yield from exception_return_candidates(base, scopes, _tree=tree_for(base))
+            yield from terminal_handler_else_candidates(
+                base, scopes, _tree=tree_for(base)
+            )
 
     for candidate in candidates():
         if sys.version_info[:2] >= (3, 13):
@@ -166,7 +188,7 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
                 return candidate
         except (SyntaxError, ValueError):
             continue
-    loop_returns = loop_literal_return_candidate(source, scopes)
+    loop_returns = loop_literal_return_candidate(source, scopes, _tree=tree_for(source))
     if loop_returns is not None:
         try:
             if sys.version_info[:2] >= (3, 13):

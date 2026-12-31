@@ -9,7 +9,7 @@ import types
 from collections import deque
 
 
-def folded_power_candidates(original, source):
+def folded_power_candidates(original, source, *, _tree=None):
     """Try a folded expression only after literal source fails full verification."""
     if len(source) > 1024 * 1024:
         return
@@ -51,7 +51,7 @@ def folded_power_candidates(original, source):
                 powers[value] = value.bit_length() - 1
     if not powers:
         return
-    tree = ast.parse(source)
+    tree = _tree if _tree is not None else ast.parse(source)
     lines = source.splitlines(keepends=True)
     starts = [0]
     for line in lines:
@@ -84,12 +84,12 @@ def folded_power_candidates(original, source):
         yield candidate
 
 
-def implicit_return_candidate(source, scopes):
+def implicit_return_candidate(source, scopes, *, _tree=None):
     """Restore a compiler-generated final None return at its own function scope."""
     if len(source) > 1024 * 1024:
         return None
     try:
-        tree = ast.parse(source)
+        tree = _tree if _tree is not None else ast.parse(source)
     except (SyntaxError, RecursionError):
         return None
     lines = source.splitlines(keepends=True)
@@ -143,7 +143,7 @@ def implicit_return_candidate(source, scopes):
     return "".join(lines) if changed else None
 
 
-def terminal_continue_candidate(source):
+def terminal_continue_candidate(source, *, _tree=None):
     """Remove explicit continues only from the final paths of a loop suite.
 
     Old compilers distinguish explicit continue from falling through the loop's
@@ -153,7 +153,7 @@ def terminal_continue_candidate(source):
     if len(source) > 1024 * 1024:
         return None
     try:
-        tree = ast.parse(source)
+        tree = _tree if _tree is not None else ast.parse(source)
     except (SyntaxError, RecursionError):
         return None
     lines = source.splitlines(keepends=True)
@@ -228,7 +228,7 @@ def _can_float(node, parents):
     return selected[-1] is node and _terminal(alternate)
 
 
-def hoisted_return_candidates(source, scopes, *, limit=12):
+def hoisted_return_candidates(source, scopes, *, limit=12, _tree=None):
     """Float a return only past if arms whose other path already terminates.
 
     No loop, try, with, handler or function boundary is crossed. Every candidate
@@ -237,7 +237,7 @@ def hoisted_return_candidates(source, scopes, *, limit=12):
     if not hasattr(ast, "unparse") or len(source) > 1024 * 1024:
         return
     try:
-        tree = ast.parse(source)
+        tree = _tree if _tree is not None else ast.parse(source)
     except (SyntaxError, RecursionError):
         return
     parents = _parents(tree)
@@ -286,7 +286,7 @@ def hoisted_return_candidates(source, scopes, *, limit=12):
             yield candidate
 
 
-def exception_return_candidates(source, scopes, *, limit=8):
+def exception_return_candidates(source, scopes, *, limit=8, _tree=None):
     """Restore terminal literal handlers followed by an unprotected return.
 
     A renderer may emit `except: pass; else: return value; return False`.
@@ -297,7 +297,7 @@ def exception_return_candidates(source, scopes, *, limit=8):
     if limit < 1 or not hasattr(ast, "unparse") or len(source) > 1024 * 1024:
         return
     try:
-        tree = ast.parse(source)
+        tree = _tree if _tree is not None else ast.parse(source)
     except (SyntaxError, RecursionError):
         return
     parents = _parents(tree)
@@ -352,7 +352,7 @@ def exception_return_candidates(source, scopes, *, limit=8):
         yield ast.unparse(ast.fix_missing_locations(changed)) + "\n"
 
 
-def terminal_handler_else_candidates(source, scopes, *, limit=8):
+def terminal_handler_else_candidates(source, scopes, *, limit=8, _tree=None):
     """Restore normal suites after handlers that cannot fall through.
 
     The compiler allocates names in a try's else suite before handler names.
@@ -361,7 +361,7 @@ def terminal_handler_else_candidates(source, scopes, *, limit=8):
     """
     if not hasattr(ast, "unparse") or len(source) > 1024 * 1024:
         return
-    tree = ast.parse(source)
+    tree = _tree if _tree is not None else ast.parse(source)
     parents = _parents(tree)
     selected = []
     for node in ast.walk(tree):
@@ -400,7 +400,7 @@ def terminal_handler_else_candidates(source, scopes, *, limit=8):
         yield ast.unparse(ast.fix_missing_locations(changed)) + "\n"
 
 
-def implicit_empty_star_candidate(source, scopes):
+def implicit_empty_star_candidate(source, scopes, *, _tree=None):
     """Recover compiler-synthesized empty call args without changing the gate.
 
     An explicit *() enters the constant pool during AST traversal; **kwargs-only
@@ -410,7 +410,7 @@ def implicit_empty_star_candidate(source, scopes):
     if len(source) > 1024 * 1024:
         return None
     try:
-        tree = ast.parse(source)
+        tree = _tree if _tree is not None else ast.parse(source)
     except (SyntaxError, RecursionError):
         return None
     parents = _parents(tree)
@@ -452,7 +452,7 @@ def implicit_empty_star_candidate(source, scopes):
     return source
 
 
-def joined_with_candidate(source, scopes):
+def joined_with_candidate(source, scopes, *, _tree=None):
     """Try a same-line manager header to reproduce compiler instruction fusion.
 
     A multi-manager with and its immediate nested equivalent have the same
@@ -462,7 +462,7 @@ def joined_with_candidate(source, scopes):
     if len(source) > 1024 * 1024:
         return None
     try:
-        tree = ast.parse(source)
+        tree = _tree if _tree is not None else ast.parse(source)
     except (SyntaxError, RecursionError):
         return None
     parents = _parents(tree)
@@ -512,11 +512,11 @@ def joined_with_candidate(source, scopes):
     return "".join(lines)
 
 
-def constant_loop_break_candidate(source, scopes):
+def constant_loop_break_candidate(source, scopes, *, _tree=None):
     """Try final constant-loop exits without unparsing unrelated source."""
     if len(source) > 1024 * 1024:
         return None
-    tree = ast.parse(source)
+    tree = _tree if _tree is not None else ast.parse(source)
     lines = source.splitlines(keepends=True)
     changes = []
     loops = []
@@ -588,11 +588,11 @@ def constant_loop_break_candidate(source, scopes):
     return "".join(lines)
 
 
-def loop_literal_return_candidate(source, scopes):
+def loop_literal_return_candidate(source, scopes, *, _tree=None):
     """Restore literal returns compiled as iterator disposal and a shared tail."""
     if not hasattr(ast, "unparse") or len(source) > 1024 * 1024:
         return None
-    tree = ast.parse(source)
+    tree = _tree if _tree is not None else ast.parse(source)
     parents = _parents(tree)
     edits = []
 
