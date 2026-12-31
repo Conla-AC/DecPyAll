@@ -4,14 +4,92 @@ from __future__ import annotations
 
 import ast
 import copy
+import dis
+import types
+from collections import deque
 
 
-def implicit_return_candidate(source, scopes):
+def folded_power_candidates(original, source, *, _tree=None):
+    """Try a folded expression only after literal source fails full verification."""
+    if len(source) > 1024 * 1024:
+        return
+    powers = {}
+    pending = [original]
+    while pending:
+        code = pending.pop()
+        pending.extend(c for c in code.co_consts if isinstance(c, types.CodeType))
+        if not hasattr(code, "co_positions"):
+            continue
+        if not any(
+            type(value) is int
+            and value > 255
+            and not value & (value - 1)
+            and value.bit_length() <= 129
+            for value in code.co_consts
+        ):
+            continue
+        positions = None
+        for item in dis.get_instructions(code):
+            value = item.argval
+            if (
+                item.opname != "LOAD_CONST"
+                or type(value) is not int
+                or value <= 255
+                or value & (value - 1)
+                or value.bit_length() > 129
+            ):
+                continue
+            if positions is None:
+                positions = tuple(code.co_positions())
+            line, end_line, col, end_col = positions[item.offset // 2]
+            if (
+                line == end_line
+                and col is not None
+                and end_col is not None
+                and end_col - col != len(str(value))
+            ):
+                powers[value] = value.bit_length() - 1
+    if not powers:
+        return
+    tree = _tree if _tree is not None else ast.parse(source)
+    lines = source.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    edits = []
+    for node in ast.walk(tree):
+        if (
+            not isinstance(node, ast.Constant)
+            or type(node.value) is not int
+            or node.value not in powers
+        ):
+            continue
+        if node.lineno != node.end_lineno:
+            continue
+        text = lines[node.lineno - 1]
+        start = starts[node.lineno - 1] + len(text.encode()[: node.col_offset].decode())
+        end = starts[node.lineno - 1] + len(
+            text.encode()[: node.end_col_offset].decode()
+        )
+        edits.append((start, end, f"(2 ** {powers[node.value]})"))
+        if len(edits) > 8:
+            return
+    groups = [edits] + [[edit] for edit in edits] if len(edits) > 1 else [edits]
+    for group in groups:
+        if not group:
+            continue
+        candidate = source
+        for start, end, expression in sorted(group, reverse=True):
+            candidate = candidate[:start] + expression + candidate[end:]
+        yield candidate
+
+
+def implicit_return_candidate(source, scopes, *, _tree=None):
     """Restore a compiler-generated final None return at its own function scope."""
     if len(source) > 1024 * 1024:
         return None
     try:
-        tree = ast.parse(source)
+        tree = _tree if _tree is not None else ast.parse(source)
     except (SyntaxError, RecursionError):
         return None
     lines = source.splitlines(keepends=True)
@@ -65,7 +143,7 @@ def implicit_return_candidate(source, scopes):
     return "".join(lines) if changed else None
 
 
-def terminal_continue_candidate(source):
+def terminal_continue_candidate(source, *, _tree=None):
     """Remove explicit continues only from the final paths of a loop suite.
 
     Old compilers distinguish explicit continue from falling through the loop's
@@ -75,7 +153,7 @@ def terminal_continue_candidate(source):
     if len(source) > 1024 * 1024:
         return None
     try:
-        tree = ast.parse(source)
+        tree = _tree if _tree is not None else ast.parse(source)
     except (SyntaxError, RecursionError):
         return None
     lines = source.splitlines(keepends=True)
@@ -107,14 +185,18 @@ def terminal_continue_candidate(source):
 
 def _parents(tree):
     result = {}
-    for parent in ast.walk(tree):
+    pending = deque([tree])
+    while pending:
+        parent = pending.popleft()
         for field, value in ast.iter_fields(parent):
             if isinstance(value, list):
                 for child in value:
                     if isinstance(child, ast.AST):
                         result[child] = parent, field
+                        pending.append(child)
             elif isinstance(value, ast.AST):
                 result[value] = parent, field
+                pending.append(value)
     return result
 
 
@@ -146,7 +228,7 @@ def _can_float(node, parents):
     return selected[-1] is node and _terminal(alternate)
 
 
-def hoisted_return_candidates(source, scopes, *, limit=12):
+def hoisted_return_candidates(source, scopes, *, limit=12, _tree=None):
     """Float a return only past if arms whose other path already terminates.
 
     No loop, try, with, handler or function boundary is crossed. Every candidate
@@ -155,7 +237,7 @@ def hoisted_return_candidates(source, scopes, *, limit=12):
     if not hasattr(ast, "unparse") or len(source) > 1024 * 1024:
         return
     try:
-        tree = ast.parse(source)
+        tree = _tree if _tree is not None else ast.parse(source)
     except (SyntaxError, RecursionError):
         return
     parents = _parents(tree)
@@ -204,7 +286,7 @@ def hoisted_return_candidates(source, scopes, *, limit=12):
             yield candidate
 
 
-def exception_return_candidates(source, scopes, *, limit=8):
+def exception_return_candidates(source, scopes, *, limit=8, _tree=None):
     """Restore terminal literal handlers followed by an unprotected return.
 
     A renderer may emit `except: pass; else: return value; return False`.
@@ -215,7 +297,7 @@ def exception_return_candidates(source, scopes, *, limit=8):
     if limit < 1 or not hasattr(ast, "unparse") or len(source) > 1024 * 1024:
         return
     try:
-        tree = ast.parse(source)
+        tree = _tree if _tree is not None else ast.parse(source)
     except (SyntaxError, RecursionError):
         return
     parents = _parents(tree)
@@ -270,7 +352,7 @@ def exception_return_candidates(source, scopes, *, limit=8):
         yield ast.unparse(ast.fix_missing_locations(changed)) + "\n"
 
 
-def terminal_handler_else_candidates(source, scopes, *, limit=8):
+def terminal_handler_else_candidates(source, scopes, *, limit=8, _tree=None):
     """Restore normal suites after handlers that cannot fall through.
 
     The compiler allocates names in a try's else suite before handler names.
@@ -279,7 +361,7 @@ def terminal_handler_else_candidates(source, scopes, *, limit=8):
     """
     if not hasattr(ast, "unparse") or len(source) > 1024 * 1024:
         return
-    tree = ast.parse(source)
+    tree = _tree if _tree is not None else ast.parse(source)
     parents = _parents(tree)
     selected = []
     for node in ast.walk(tree):
@@ -318,7 +400,7 @@ def terminal_handler_else_candidates(source, scopes, *, limit=8):
         yield ast.unparse(ast.fix_missing_locations(changed)) + "\n"
 
 
-def implicit_empty_star_candidate(source, scopes):
+def implicit_empty_star_candidate(source, scopes, *, _tree=None):
     """Recover compiler-synthesized empty call args without changing the gate.
 
     An explicit *() enters the constant pool during AST traversal; **kwargs-only
@@ -328,7 +410,7 @@ def implicit_empty_star_candidate(source, scopes):
     if len(source) > 1024 * 1024:
         return None
     try:
-        tree = ast.parse(source)
+        tree = _tree if _tree is not None else ast.parse(source)
     except (SyntaxError, RecursionError):
         return None
     parents = _parents(tree)
@@ -370,7 +452,7 @@ def implicit_empty_star_candidate(source, scopes):
     return source
 
 
-def joined_with_candidate(source, scopes):
+def joined_with_candidate(source, scopes, *, _tree=None):
     """Try a same-line manager header to reproduce compiler instruction fusion.
 
     A multi-manager with and its immediate nested equivalent have the same
@@ -380,7 +462,7 @@ def joined_with_candidate(source, scopes):
     if len(source) > 1024 * 1024:
         return None
     try:
-        tree = ast.parse(source)
+        tree = _tree if _tree is not None else ast.parse(source)
     except (SyntaxError, RecursionError):
         return None
     parents = _parents(tree)
@@ -427,4 +509,154 @@ def joined_with_candidate(source, scopes):
             line = lines[index]
             if line.strip():
                 lines[index] = line[4:]
+    return "".join(lines)
+
+
+def constant_loop_break_candidate(source, scopes, *, _tree=None):
+    """Try final constant-loop exits without unparsing unrelated source."""
+    if len(source) > 1024 * 1024:
+        return None
+    tree = _tree if _tree is not None else ast.parse(source)
+    lines = source.splitlines(keepends=True)
+    changes = []
+    loops = []
+
+    class Returns(ast.NodeVisitor):
+        def visit_Return(self, node):
+            if (
+                node.value is None
+                or isinstance(node.value, ast.Constant)
+                and node.value.value is None
+            ) and node.lineno == node.end_lineno:
+                if lines[node.lineno - 1].strip() in {"return", "return None"}:
+                    changes.append(node)
+
+        def skip(self, node):
+            pass
+
+        visit_For = visit_AsyncFor = visit_While = skip
+        visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = skip
+
+        def visit_Try(self, node):
+            if not node.finalbody:
+                self.generic_visit(node)
+
+        visit_TryStar = visit_Try
+        visit_With = visit_AsyncWith = skip
+
+    for function in ast.walk(tree):
+        if (
+            not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+            or function.name not in scopes
+        ):
+            continue
+        loop = function.body[-1] if function.body else None
+        if not (
+            isinstance(loop, ast.While)
+            and not loop.orelse
+            and isinstance(loop.test, ast.Constant)
+            and loop.test.value in (True, 1)
+        ):
+            continue
+        for statement in loop.body:
+            Returns().visit(statement)
+        loops.append(loop)
+    if not 1 <= len(changes) <= 16:
+        return None
+    for node in changes:
+        lines[node.lineno - 1] = " " * node.col_offset + "break\n"
+    # A renderer can place a normal suite after a terminal except. Put that
+    # suite back in else without unparsing unrelated line-sensitive code.
+    edits = []
+    for loop in loops:
+        first = loop.body[0]
+        if not (
+            isinstance(first, ast.Try)
+            and first.handlers
+            and not first.finalbody
+            and not first.orelse
+            and len(loop.body) > 1
+            and all(handler.body[-1] in changes for handler in first.handlers)
+        ):
+            continue
+        edits.append((first.end_lineno, loop.end_lineno, first.col_offset))
+    for start, end, indent in sorted(edits, reverse=True):
+        for index in range(start, end):
+            if lines[index].strip():
+                lines[index] = "    " + lines[index]
+        lines.insert(start, " " * indent + "else:\n")
+    return "".join(lines)
+
+
+def loop_literal_return_candidate(source, scopes, *, _tree=None):
+    """Restore literal returns compiled as iterator disposal and a shared tail."""
+    if not hasattr(ast, "unparse") or len(source) > 1024 * 1024:
+        return None
+    tree = _tree if _tree is not None else ast.parse(source)
+    parents = _parents(tree)
+    edits = []
+
+    class FindBreaks(ast.NodeVisitor):
+        def __init__(self):
+            self.nodes = []
+
+        def visit_Break(self, node):
+            self.nodes.append(node)
+
+        def skip(self, node):
+            pass
+
+        visit_For = visit_AsyncFor = visit_While = skip
+        visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = skip
+
+    for loop in ast.walk(tree):
+        if (
+            not isinstance(loop, ast.For)
+            or not loop.orelse
+            or _scope(loop, parents) not in scopes
+        ):
+            continue
+        owner, field = parents[loop]
+        suite = getattr(owner, field)
+        position = suite.index(loop)
+        if position + 1 != len(suite) - 1:
+            continue
+        tail = suite[position + 1]
+        if (
+            not isinstance(tail, ast.Return)
+            or not isinstance(tail.value, ast.Tuple)
+            or not all(isinstance(item, ast.Constant) for item in tail.value.elts)
+        ):
+            continue
+        finder = FindBreaks()
+        for stmt in loop.body:
+            finder.visit(stmt)
+        if finder.nodes:
+            edits.append((loop, suite, tail, finder.nodes))
+    if not edits or len(edits) > 8:
+        return None
+    # Preserve line boundaries in other expressions: recent compilers depend
+    # on them when combining local loads and stores.
+    lines = source.splitlines(keepends=True)
+    for loop, _suite, tail, breaks in edits:
+        row = loop.orelse[0].lineno - 2
+        while row >= loop.body[-1].end_lineno and not lines[row].strip():
+            row -= 1
+        if row < loop.body[-1].end_lineno or lines[row].strip() != "else:":
+            return None
+        width = loop.orelse[0].col_offset - loop.col_offset
+        terminal = ast.get_source_segment(source, tail)
+        if width <= 0 or terminal is None or "\n" in terminal:
+            return None
+        lines[row] = "\n"
+        for i in range(row + 1, loop.end_lineno):
+            if lines[i].strip():
+                if not lines[i].startswith(" " * width):
+                    return None
+                lines[i] = lines[i][width:]
+        for statement in breaks:
+            i = statement.lineno - 1
+            if lines[i].strip() != "break":
+                return None
+            lines[i] = " " * statement.col_offset + terminal + "\n"
     return "".join(lines)

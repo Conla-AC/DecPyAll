@@ -385,27 +385,50 @@ def for_break_regions(
         if item.opname == "POP_TOP" and cleanup_end - index > width:
             index += 1
             continue
-        following = instructions[cleanup_end]
+        jump = cleanup_end
+        while jump < stop and instructions[jump].opname == "EXTENDED_ARG":
+            jump += 1
+        if jump == stop:
+            break
+        following = instructions[jump]
         if (
             following.opname == "JUMP_BACKWARD"
             and following.jump_target == outer_loop_head
         ):
             owner = offsets.get(outer_loop_head)
+            while (
+                owner is not None
+                and owner < len(instructions)
+                and instructions[owner].opname == "EXTENDED_ARG"
+            ):
+                owner += 1
+            exit_index = normal_for_exit(instructions, stop, end)
+            latch = exit_index
+            while (
+                latch <= end
+                and latch < len(instructions)
+                and instructions[latch].opname == "EXTENDED_ARG"
+            ):
+                latch += 1
+            immediate_latch = (
+                latch <= end
+                and latch < len(instructions)
+                and instructions[latch].opname == "JUMP_BACKWARD"
+                and instructions[latch].jump_target == outer_loop_head
+            )
             if (
                 owner is not None
+                and owner < len(instructions)
                 and instructions[owner].opname == "FOR_ITER"
                 and (
                     offsets.get(instructions[owner].jump_target) == end
-                    or sys.version_info[:2] < (3, 12)
-                    and offsets.get(instructions[owner].jump_target) == end + 1
-                    and end < len(instructions)
-                    and instructions[end].opname == "JUMP_BACKWARD"
-                    and instructions[end].jump_target == outer_loop_head
+                    or immediate_latch
+                    and offsets.get(instructions[owner].jump_target) == latch + 1
                 )
             ):
-                breaks[index] = cleanup_end + 1
+                breaks[index] = jump + 1
                 joins.add(end)
-                index = cleanup_end + 1
+                index = jump + 1
                 continue
         if following.opname == "JUMP_FORWARD":
             join = offsets.get(following.jump_target)
@@ -413,7 +436,7 @@ def for_break_regions(
                 join is not None
                 and normal_for_exit(instructions, stop, end) <= join <= end
             ):
-                breaks[index] = cleanup_end + 1
+                breaks[index] = jump + 1
                 joins.add(join)
         else:
             # Optimize only straight return tails. Never match arbitrary statements

@@ -147,14 +147,22 @@ def prepare_coroutine(items, entries, *, frame_kind="coroutine"):
             if len(edges) != 1:
                 raise ValueError("Await throw edge is not unique")
             cleanup = offsets[edges[0].target]
+            continuation = cleanup + 1
+            if not inline_throw:
+                while (
+                    continuation < min(len(items), cleanup + 4)
+                    and items[continuation].opname == "EXTENDED_ARG"
+                ):
+                    continuation += 1
             if inline_throw:
                 if cleanup != send + 4:
                     raise ValueError("Inline await throw target differs")
             elif (
                 items[cleanup].opname != "CLEANUP_THROW"
-                or items[cleanup + 1].opname
+                or continuation >= len(items)
+                or items[continuation].opname
                 not in {"JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT"}
-                or items[cleanup + 1].jump_target != items[finish].offset
+                or items[continuation].jump_target != items[finish].offset
             ):
                 raise ValueError("Await thrown exception continuation differs")
             consumed += edges
@@ -162,8 +170,8 @@ def prepare_coroutine(items, entries, *, frame_kind="coroutine"):
             erased.add(cleanup)
             gap_allowed.add(send + 1)
             if not inline_throw:
-                erased.add(cleanup + 1)
-                gap_allowed.add(cleanup + 1)
+                erased.update(range(cleanup + 1, continuation + 1))
+                gap_allowed.update(range(cleanup + 1, continuation + 1))
             projected[index] = replace(
                 item,
                 opname="SOURCE_YIELD_FROM" if delegated else "SOURCE_AWAIT",

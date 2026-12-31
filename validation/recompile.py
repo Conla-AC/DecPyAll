@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import struct
 import sys
 import types
@@ -64,7 +65,8 @@ def verify(original: types.CodeType, source: str) -> bool:
 def verified_source(original: types.CodeType, source: str) -> str | None:
     """Repair bounded source layouts only after an exact mismatch."""
     rebuilt = compile(source, original.co_filename, "exec", dont_inherit=True)
-    if fingerprint(original) == fingerprint(rebuilt):
+    expected = fingerprint(original)
+    if expected == fingerprint(rebuilt):
         return source
     from pydecall.validation.source_candidates import (
         exception_return_candidates,
@@ -72,12 +74,47 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
         implicit_empty_star_candidate,
         implicit_return_candidate,
         joined_with_candidate,
+        loop_literal_return_candidate,
         terminal_continue_candidate,
         terminal_handler_else_candidates,
     )
 
-    continued = terminal_continue_candidate(source)
-    if continued is not None and verify(original, continued):
+    tested = {source}
+    parsed = {}
+
+    def tree_for(text):
+        # Local to one verification: retain at most four bounded, read-only ASTs.
+        # Candidate variants have separate keys; no tree survives the request.
+        if len(text) > 1024 * 1024:
+            return None
+        if text not in parsed:
+            tree = ast.parse(text)
+            if len(parsed) < 4:
+                parsed[text] = tree
+            return tree
+        return parsed[text]
+
+    def matches(candidate):
+        if candidate in tested:
+            return False
+        tested.add(candidate)
+        built = compile(candidate, original.co_filename, "exec", dont_inherit=True)
+        return expected == fingerprint(built)
+
+    if sys.version_info[:2] >= (3, 12):
+        from pydecall.validation.source_candidates import folded_power_candidates
+
+        for candidate in folded_power_candidates(
+            original, source, _tree=tree_for(source)
+        ):
+            try:
+                if matches(candidate):
+                    return candidate
+            except (SyntaxError, ValueError):
+                continue
+
+    continued = terminal_continue_candidate(source, _tree=tree_for(source))
+    if continued is not None and matches(continued):
         return continued
 
     def mismatched_scopes(first, second):
@@ -93,33 +130,75 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
         return scopes or {first.co_name}
 
     scopes = mismatched_scopes(original, rebuilt)
-    empty_star = implicit_empty_star_candidate(source, scopes)
-    if empty_star is not None and verify(original, empty_star):
+    from pydecall.validation.source_candidates import constant_loop_break_candidate
+
+    loop_breaks = constant_loop_break_candidate(source, scopes, _tree=tree_for(source))
+    if loop_breaks is not None:
+        try:
+            if sys.version_info[:2] >= (3, 13):
+                from pydecall.backends.class_regions import align_class_lines
+
+                loop_breaks = align_class_lines(loop_breaks, original)
+            if matches(loop_breaks):
+                return loop_breaks
+        except (DecompilationError, SyntaxError, ValueError):
+            pass
+    empty_star = implicit_empty_star_candidate(source, scopes, _tree=tree_for(source))
+    if empty_star is not None and matches(empty_star):
         return empty_star
-    joined = joined_with_candidate(empty_star or source, scopes)
-    if joined is not None and verify(original, joined):
+    joined = joined_with_candidate(
+        empty_star or source, scopes, _tree=tree_for(empty_star or source)
+    )
+    if joined is not None and matches(joined):
         return joined
-    implicit = implicit_return_candidate(source, scopes)
-    if implicit is not None and verify(original, implicit):
+    implicit = implicit_return_candidate(source, scopes, _tree=tree_for(source))
+    if implicit is not None and matches(implicit):
         return implicit
-    candidates = list(hoisted_return_candidates(source, scopes))
-    for base in (
-        [source]
-        + ([continued] if continued is not None else [])
-        + ([implicit] if implicit is not None else [])
-    ):
-        candidates.extend(exception_return_candidates(base, scopes))
-        candidates.extend(terminal_handler_else_candidates(base, scopes))
-    for candidate in candidates:
+    if implicit is not None and sys.version_info[:2] >= (3, 12):
+        for candidate in folded_power_candidates(
+            original, implicit, _tree=tree_for(implicit)
+        ):
+            try:
+                if matches(candidate):
+                    return candidate
+            except (SyntaxError, ValueError):
+                continue
+
+    def candidates():
+        # Generate candidates as they are checked. Large files must not pay for
+        # every deep AST copy before the first candidate is accepted or rejected.
+        yield from hoisted_return_candidates(source, scopes, _tree=tree_for(source))
+        for base in (
+            [source]
+            + ([continued] if continued is not None else [])
+            + ([implicit] if implicit is not None else [])
+        ):
+            yield from exception_return_candidates(base, scopes, _tree=tree_for(base))
+            yield from terminal_handler_else_candidates(
+                base, scopes, _tree=tree_for(base)
+            )
+
+    for candidate in candidates():
         if sys.version_info[:2] >= (3, 13):
             from pydecall.backends.class_regions import align_class_lines
 
             candidate = align_class_lines(candidate, original)
         try:
-            if verify(original, candidate):
+            if matches(candidate):
                 return candidate
         except (SyntaxError, ValueError):
             continue
+    loop_returns = loop_literal_return_candidate(source, scopes, _tree=tree_for(source))
+    if loop_returns is not None:
+        try:
+            if sys.version_info[:2] >= (3, 13):
+                from pydecall.backends.class_regions import align_class_lines
+
+                loop_returns = align_class_lines(loop_returns, original)
+            if matches(loop_returns):
+                return loop_returns
+        except (DecompilationError, SyntaxError, ValueError):
+            pass
     if sys.version_info[:2] >= (3, 12):
         return None
     from pydecall.backends.legacy_layout import flatten_else_candidates
@@ -127,7 +206,7 @@ def verified_source(original: types.CodeType, source: str) -> str | None:
     for base in [source] + ([continued] if continued is not None else []):
         for candidate in flatten_else_candidates(base):
             try:
-                if verify(original, candidate):
+                if matches(candidate):
                     return candidate
             except (SyntaxError, ValueError):
                 continue

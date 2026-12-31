@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "scope": "Original BufferedWriter.close extracted verbatim inside a minimal class wrapper.",
+  "release": "3.12.16",
+  "path": "Lib/_pyio.py",
+  "source_sha256": "22a2730be3230802593c75c930387e635809c6d82420e5234ef8d9cd1166ac8d",
+  "origin_line_ranges": {
+    "BufferedWriter.close": [
+      1315,
+      1328
+    ]
+  },
+  "sources": {
+    "BufferedWriter.close": "class BufferedWriter:\n    def close(self):\n        with self._write_lock:\n            if self.raw is None or self.closed:\n                return\n        # We have to release the lock and call self.flush() (which will\n        # probably just re-take the lock) in case flush has been overridden in\n        # a subclass or the user set self.flush to something. This is the same\n        # behavior as the C implementation.\n        try:\n            # may raise BlockingIOError or BrokenPipeError etc\n            self.flush()\n        finally:\n            with self._write_lock:\n                self.raw.close()\n"
+  }
+}

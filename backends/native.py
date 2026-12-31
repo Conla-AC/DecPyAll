@@ -4,6 +4,7 @@ from __future__ import annotations
 import __future__
 
 import ast
+import dis
 import inspect
 import keyword
 import sys
@@ -74,8 +75,18 @@ class _Tuple:
     items: tuple[str, ...]
     constants: tuple | None = None
 
+    breaks: frozenset[int] = frozenset()
+
     def __str__(self) -> str:
-        return "(" + ", ".join(self.items) + ("," if len(self.items) == 1 else "") + ")"
+        spaced = (
+            ", ".join(self.items)
+            if not self.breaks
+            else "".join(
+                ((",\n" if i in self.breaks else ", ") if i else "") + item
+                for i, item in enumerate(self.items)
+            )
+        )
+        return "(" + spaced + ("," if len(self.items) == 1 else "") + ")"
 
 
 @dataclass(frozen=True, slots=True)
@@ -456,17 +467,17 @@ def _translate(
                 and item.argval in code.co_freevars
             }
         )
-        globals_ = sorted(
-            {
-                item.argval
-                for item in instructions
-                if item.opname in {"STORE_GLOBAL", "DELETE_GLOBAL"}
-            }
-        )
-        if globals_:
-            lines.insert(0, "global " + ", ".join(globals_))
         if nonlocals:
             lines.insert(0, "nonlocal " + ", ".join(nonlocals))
+    globals_ = sorted(
+        {
+            item.argval
+            for item in instructions
+            if item.opname in {"STORE_GLOBAL", "DELETE_GLOBAL"}
+        }
+    )
+    if globals_:
+        lines.insert(0, "global " + ", ".join(globals_))
     if (
         not module
         and not class_body
@@ -568,7 +579,18 @@ def _render(
                     lines.extend(continuation)
                     index = join
                     continue
-            if op == "NOP" and preserve_leading_nop and not lines:
+            # Folded multi-line defaults can retain a real statement NOP.
+            # Projected class scaffolding keeps its original opcode and must
+            # not acquire an extra pass here.
+            if op == "NOP" and (
+                (preserve_leading_nop and not lines)
+                or (
+                    instruction.opcode == dis.opmap["NOP"]
+                    and index < end
+                    and instructions[index].opname == "LOAD_CONST"
+                    and type(instructions[index].argval) is tuple
+                )
+            ):
                 lines.append("pass")
         if raising_region and op not in {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}:
             raise DecompilationError("Raising region has an unmodeled continuation")
@@ -839,9 +861,14 @@ def _render(
                     name = name[len(prefix) :]
                 lines.append(f"({stack.pop()}).{name} {operator} {right}")
                 continue
-            from pydecall.backends.assignment_regions import assignment_chain
+            from pydecall.backends.assignment_regions import (
+                assignment_chain,
+                attribute_assignment_chain,
+            )
 
-            chain = assignment_chain(instructions, index - 1, end)
+            chain = attribute_assignment_chain(
+                instructions, index - 1, end, private_class
+            ) or assignment_chain(instructions, index - 1, end)
             if chain is not None:
                 if instruction.arg != 1 or len(stack) != 1:
                     raise DecompilationError("Assignment chain stack not balanced")
@@ -993,7 +1020,16 @@ def _render(
             if op == "BUILD_SET":
                 stack.append(_Set(items))
             elif op == "BUILD_TUPLE":
-                stack.append(_Tuple(items))
+                from pydecall.backends.sequence_regions import tuple_load_breaks
+
+                stack.append(
+                    _Tuple(
+                        items,
+                        breaks=tuple_load_breaks(instructions, index - 1, items)
+                        if instruction.source_line is not None
+                        else frozenset(),
+                    )
+                )
             else:
                 separator = ", "
                 if (
@@ -1440,11 +1476,27 @@ def _render(
                 )
             else:
                 args = [str(arg) for arg in arguments]
+                breaks = frozenset()
+                if op == "CALL_KW" and keyword_names:
+                    from pydecall.backends.sequence_regions import tuple_load_breaks
+
+                    breaks = tuple_load_breaks(
+                        instructions, index - 2, tuple(args[-len(keyword_names) :])
+                    )
                 if keyword_names:
                     begin = len(args) - len(keyword_names)
                     for position, name in enumerate(keyword_names, begin):
                         args[position] = name + "=" + args[position]
-                stack.append(f"{function}({', '.join(args)})")
+                joined = ", ".join(
+                    (
+                        "\n"
+                        if position - (len(args) - len(keyword_names or ())) in breaks
+                        else ""
+                    )
+                    + arg
+                    for position, arg in enumerate(args)
+                )
+                stack.append(f"{function}({joined})")
             keyword_names = None
         elif op == "MAP_ADD":
             item, key = stack.pop(), stack.pop()
@@ -1729,7 +1781,11 @@ def _render(
                 ):
                     left_end -= 1
                     right_end -= 1
-                if left_end < target and instructions[end - 1].opname == "RETURN_VALUE":
+                terminal = instructions[end - 1]
+                if left_end < target and (
+                    terminal.opname == "RETURN_VALUE"
+                    or (terminal.opname, terminal.arg) == ("RAISE_VARARGS", 1)
+                ):
                     try:
                         yes = _render(
                             instructions,
@@ -2015,6 +2071,13 @@ def _render(
                 index = join
                 continue
             loop_tail_index = target - 1
+            # A try-else continuation may sit beyond the loop's padded exit.
+            # The repeated-condition recognizer still proves both copies.
+            while loop_tail_index > index and instructions[loop_tail_index].opname in {
+                "NOP",
+                "NOT_TAKEN",
+            }:
+                loop_tail_index -= 1
             if (
                 tail is not None
                 and tail.opname == "RETURN_CONST"
@@ -2102,6 +2165,22 @@ def _render(
                     breaks, join = while_break_regions(
                         instructions, offsets, index, target, target, end
                     )
+                    marker = target - 1
+                    if (
+                        join == target
+                        and marker > index
+                        and instructions[marker].opname == "NOP"
+                        and instructions[marker - 1].opname == "JUMP_BACKWARD"
+                        and instructions[marker - 1].jump_target == head
+                        and any(
+                            item.opname.startswith("POP_JUMP")
+                            and item.jump_target == instructions[marker].offset
+                            for item in instructions[index:marker]
+                        )
+                    ):
+                        # The final break falls into the shared exit. Unlike
+                        # an ordinary padding NOP, it is bypassed by the latch.
+                        breaks[marker] = target
                     body = _render(
                         instructions,
                         offsets,

@@ -153,8 +153,19 @@ def render_generator_clauses(
                 condition, element = jumping, destination
             else:
                 raise ValueError("Generator filter escapes its own clause")
+        separator = " "
+        if level and source_lines is not None:
+            prior_line = source_lines.get(items[loops[level - 1][0] + 1].offset)
+            binding_line = source_lines.get(items[head + 1].offset)
+            if (
+                prior_line is not None
+                and binding_line is not None
+                and binding_line > prior_line
+            ):
+                separator = "\n"
         clauses.append(
-            "for "
+            separator
+            + "for "
             + target
             + " in "
             + str(iterable)
@@ -173,4 +184,4 @@ def render_generator_clauses(
         and tail[1].opname == "RETURN_VALUE"
     ):
         raise ValueError("Generator terminal return differs")
-    return "(" + str(iterable) + " " + " ".join(clauses) + ")"
+    return "(" + str(iterable) + "".join(clauses) + ")"

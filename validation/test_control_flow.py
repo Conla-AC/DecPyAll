@@ -13,6 +13,203 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_candidate_ast_reuse_preserves_outputs_and_tree(self):
+        import ast
+
+        from pydecall.validation import source_candidates as candidates
+
+        path = Path(__file__).resolve().parents[1] / "data/control-flow-fixtures.json"
+        catalog = json.loads(path.read_text())["sources"]
+        examples = {
+            name: catalog[name]
+            for name in (
+                "terminal_loop_handler_else",
+                "multiline_nested_comprehension",
+                "keyword_load_lines_and_implicit_return",
+            )
+        }
+        examples["copy_mutation_paths"] = (
+            "def f():\n    try:\n        work()\n    except LookupError:\n        pass\n"
+            "    else:\n        return second()\n    return False\n"
+            "def g(flag):\n    if flag:\n        return first()\n    else:\n        return second()\n"
+            "def h():\n    try:\n        work()\n    except LookupError:\n        return None\n    after()\n"
+        )
+        for name, source in examples.items():
+            tree = ast.parse(source)
+            before = ast.dump(tree, include_attributes=True)
+            scopes = {
+                n.name
+                for n in ast.walk(tree)
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            }
+            for helper in (
+                candidates.implicit_return_candidate,
+                candidates.implicit_empty_star_candidate,
+                candidates.joined_with_candidate,
+                candidates.constant_loop_break_candidate,
+                candidates.loop_literal_return_candidate,
+            ):
+                with self.subTest(name=name, helper=helper.__name__):
+                    self.assertEqual(
+                        helper(source, scopes), helper(source, scopes, _tree=tree)
+                    )
+                    self.assertEqual(before, ast.dump(tree, include_attributes=True))
+            for helper in (
+                candidates.hoisted_return_candidates,
+                candidates.exception_return_candidates,
+                candidates.terminal_handler_else_candidates,
+            ):
+                self.assertEqual(
+                    list(helper(source, scopes)),
+                    list(helper(source, scopes, _tree=tree)),
+                )
+                self.assertEqual(before, ast.dump(tree, include_attributes=True))
+            self.assertEqual(
+                candidates.terminal_continue_candidate(source),
+                candidates.terminal_continue_candidate(source, _tree=tree),
+            )
+            code = compile(source, "fixture.py", "exec", dont_inherit=True)
+            self.assertEqual(
+                list(candidates.folded_power_candidates(code, source)),
+                list(candidates.folded_power_candidates(code, source, _tree=tree)),
+            )
+            self.assertEqual(before, ast.dump(tree, include_attributes=True))
+
+    def test_class_alignment_only_compacts_blank_separators(self):
+        from pydecall.backends.class_regions import align_class_lines
+
+        source = "class A:\n    pass\n\nclass B:\n    pass\n"
+        code = compile(source, "fixture.py", "exec", dont_inherit=True)
+        padded = source.replace("\nclass B:", "\n\nclass B:")
+        repaired = align_class_lines(padded, code)
+        self.assertTrue(verify(code, repaired))
+        if sys.version_info[:2] >= (3, 13):
+            self.assertEqual(repaired.splitlines().index("class B:"), 3)
+            with self.assertRaises(DecompilationError):
+                align_class_lines(
+                    "class A:\n    x = 1\n    y = 2\n    z = 3\nclass B:\n    pass\n",
+                    code,
+                )
+
+    def test_constant_loop_candidate_respects_boundaries(self):
+        from pydecall.validation.source_candidates import constant_loop_break_candidate
+
+        for source in (
+            "def f():\n    while True:\n        with guard():\n            return None\n",
+            "def f():\n    while True:\n        try:\n            return None\n        finally:\n            finish()\n",
+            "def f():\n    while True:\n        while active():\n            return None\n",
+            "def f():\n    while True:\n        try:\n            return None\n        except* ValueError:\n            pass\n        finally:\n            finish()\n",
+        ):
+            with self.subTest(source=source):
+                self.assertIsNone(constant_loop_break_candidate(source, {"f"}))
+
+    def test_extended_await_cleanup_target_is_checked(self):
+        import types
+        from dataclasses import replace
+
+        from pydecall.backends.coroutine_regions import prepare_coroutine
+        from pydecall.frontend.instructions import decode_native
+
+        path = Path(__file__).resolve().parents[1] / "data/control-flow-fixtures.json"
+        source = json.loads(path.read_text())["sources"]["extended_await_cleanup"]
+        code = compile(source, "fixture.py", "exec", dont_inherit=True)
+        function = next(c for c in code.co_consts if isinstance(c, types.CodeType))
+        decoded = decode_native(function)
+        items = list(decoded.instructions)
+        cleanup = next(
+            i for i, item in enumerate(items) if item.opname == "CLEANUP_THROW"
+        )
+        cursor = cleanup + 1
+        self.assertEqual(items[cursor].opname, "EXTENDED_ARG")
+        while items[cursor].opname == "EXTENDED_ARG":
+            cursor += 1
+        self.assertTrue(verify(code, translate(code)))
+        items[cursor] = replace(items[cursor], jump_target=items[cursor].offset)
+        with self.assertRaises(DecompilationError):
+            prepare_coroutine(tuple(items), decoded.exception_entries)
+
+    def test_disjoint_finalizer_rejects_foreign_owners(self):
+        import types
+
+        from pydecall.backends.finally_leaves import project_disjoint_finalizer
+        from pydecall.frontend.instructions import decode_native
+
+        catalog = (
+            Path(__file__).resolve().parents[1] / "data/control-flow-fixtures.json"
+        )
+        source = json.loads(catalog.read_text())["sources"][
+            "disjoint_finalizer_handler"
+        ]
+        original = compile(source, "fixture.py", "exec", dont_inherit=True)
+        self.assertTrue(verify(original, translate(original)))
+        function = next(c for c in original.co_consts if isinstance(c, types.CodeType))
+        decoded = decode_native(function)
+        first, other = sorted(
+            (edge for edge in decoded.exception_entries if not edge.lasti),
+            key=lambda edge: edge.start,
+        )
+
+        def reject_render(*args, **kwargs):
+            self.fail("Projected a finalizer overlapping another exception owner")
+
+        for changed_edge in [
+            other._replace(start=first.start),
+            other._replace(target=first.start),
+        ]:
+            with self.subTest(edge=changed_edge):
+                changed = tuple(
+                    changed_edge if edge == other else edge
+                    for edge in decoded.exception_entries
+                )
+                self.assertIsNone(
+                    project_disjoint_finalizer(
+                        decoded.instructions, changed, reject_render
+                    )
+                )
+
+    def test_nested_return_unwind_identity(self):
+        import types
+
+        from pydecall.backends.nested_returns import render_nested_return_handlers
+        from pydecall.frontend.instructions import decode_native
+
+        catalog = (
+            Path(__file__).resolve().parents[1] / "data/control-flow-fixtures.json"
+        )
+        source = json.loads(catalog.read_text())["sources"][
+            "nested_typed_attribute_returns"
+        ]
+        original = compile(source, "fixture.py", "exec", dont_inherit=True)
+        self.assertTrue(verify(original, translate(original)))
+        function = next(c for c in original.co_consts if isinstance(c, types.CodeType))
+        decoded = decode_native(function)
+
+        def reject_render(*args, **kwargs):
+            self.fail("Rendered a nested return before proving its unwind edges")
+
+        for index, edge in enumerate(decoded.exception_entries):
+            if not edge.lasti:
+                continue
+            with self.subTest(edge=index):
+                changed = list(decoded.exception_entries)
+                changed[index] = edge._replace(depth=edge.depth + 1)
+                self.assertIsNone(
+                    render_nested_return_handlers(
+                        decoded.instructions, tuple(changed), reject_render
+                    )
+                )
+
+    def test_pyio_method_control_flow(self):
+        catalog = (
+            Path(__file__).resolve().parents[1] / "data/pyio-control-flow-fixtures.json"
+        )
+        for name, source in json.loads(catalog.read_text(encoding="utf-8"))[
+            "sources"
+        ].items():
+            with self.subTest(name=name):
+                original = compile(source, "fixture.py", "exec", dont_inherit=True)
+                self.assertIsNotNone(verified_source(original, translate(original)))
+
     def test_protected_handler_and_guarded_finally_components(self):
         path = (
             Path(__file__).resolve().parents[1] / "data/protected-handler-fixtures.json"

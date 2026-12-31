@@ -1,5 +1,7 @@
 """Validate ordinary and held-value parent exit invocation sequences."""
 
+from dataclasses import replace
+
 from pydecall.backends.loop_regions import iterator_return_cleanup
 
 PADDING = {"NOP", "NOT_TAKEN", "EXTENDED_ARG"}
@@ -101,3 +103,47 @@ def find_exit_clone(items, offsets, begin, handler, depth, asynchronous, continu
     if len(matches) > 1:
         raise ValueError("Parent exit clone is ambiguous")
     return matches[0] if matches else None
+
+
+def project_none_return_exit(items, offsets, body, stop, outside, continuation, depth):
+    """Recover a guarded return followed by a separate normal with-exit call."""
+    first = outside
+    if items[first].opname == "RETURN_CONST" and items[first].argval is None:
+        alternate = first + 1
+    elif (
+        items[first].opname in {"LOAD_CONST", "LOAD_COMMON_CONSTANT"}
+        and items[first].argval is None
+        and items[first + 1].opname == "RETURN_VALUE"
+    ):
+        alternate = first + 2
+    else:
+        return None
+    if not body < stop < alternate < continuation or items[stop - 1].opname != "NOP":
+        return None
+    begin = alternate
+    while begin < continuation and items[begin].opname in PADDING:
+        begin += 1
+    if begin == continuation:
+        return None
+    try:
+        if normal_exit_end(items, begin, depth, asynchronous=False) != continuation:
+            return None
+    except (ValueError, IndexError):
+        return None
+    redirects = []
+    for index, item in enumerate(items):
+        target = offsets.get(item.jump_target)
+        if target is None or not stop <= target < continuation:
+            continue
+        if not body <= index < stop or not alternate <= target <= begin:
+            return None
+        if not item.opname.startswith("POP_JUMP"):
+            return None
+        redirects.append(index)
+    if not redirects:
+        return None
+    view = list(items)
+    for index in redirects:
+        view[index] = replace(items[index], jump_target=items[stop].offset)
+    view[stop - 1] = replace(items[stop - 1], opname="RETURN_CONST", argval=None)
+    return tuple(view)
