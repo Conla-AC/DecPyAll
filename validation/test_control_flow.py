@@ -13,6 +13,49 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_call_argument_lines_require_matching_bounded_suffix(self):
+        import types
+        from dataclasses import replace
+
+        from pydecall.backends.sequence_regions import call_load_breaks
+        from pydecall.frontend.instructions import decode_native
+
+        if sys.version_info[:2] < (3, 13):
+            # Older decoders do not supply source line identities.
+            self.assertEqual(call_load_breaks((), 0, ("a",)), frozenset())
+            return
+        source = (
+            "def f(a, b, c):\n"
+            "    return invoke(a,\n"
+            "                  option=b, unused=None, loop=c.loop)\n"
+        )
+        code = compile(source, "fixture.py", "exec", dont_inherit=True)
+        function = next(c for c in code.co_consts if isinstance(c, types.CodeType))
+        items = list(decode_native(function).instructions)
+        stop = next(i for i, item in enumerate(items) if item.opname == "CALL_KW") - 1
+        args = ("a", "b", "None", "(c).loop")
+        self.assertEqual(call_load_breaks(items, stop, args), frozenset({1}))
+        self.assertEqual(
+            call_load_breaks(items, stop, ("wrong",) + args[1:]), frozenset()
+        )
+        missing = [replace(item, source_line=None) for item in items]
+        self.assertEqual(call_load_breaks(missing, stop, args), frozenset())
+        unknown = list(items)
+        local = next(i for i, item in enumerate(items) if item.argval == "b")
+        unknown[local] = replace(unknown[local], opname="CALL")
+        self.assertEqual(call_load_breaks(unknown, stop, args), frozenset())
+        constant = next(
+            item
+            for item in items
+            if item.opname in {"LOAD_CONST", "LOAD_COMMON_CONSTANT"}
+            and item.argval is None
+        )
+        oversized = [constant] * 257
+        self.assertEqual(
+            call_load_breaks(oversized, len(oversized), ("None",) * 257), frozenset()
+        )
+        self.assertTrue(verify(code, translate(code)))
+
     def test_candidate_ast_reuse_preserves_outputs_and_tree(self):
         import ast
 

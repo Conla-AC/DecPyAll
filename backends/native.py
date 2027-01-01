@@ -1031,21 +1031,16 @@ def _render(
                     )
                 )
             else:
-                separator = ", "
-                if (
-                    sys.version_info[:2] >= (3, 13)
-                    and len(items) >= 2
-                    and index >= 3
-                    and all(
-                        item.opname
-                        in {"LOAD_FAST", "LOAD_FAST_BORROW", "LOAD_FAST_CHECK"}
-                        for item in instructions[index - 3 : index - 1]
-                    )
-                ):
-                    separator = ",\n"
-                from pydecall.backends.sequence_regions import ListBuilder
+                from pydecall.backends.sequence_regions import (
+                    ListBuilder,
+                    tuple_load_breaks,
+                )
 
-                stack.append(ListBuilder(items, separator))
+                stack.append(
+                    ListBuilder(
+                        items, breaks=tuple_load_breaks(instructions, index - 1, items)
+                    )
+                )
         elif op == "BUILD_SET_UNPACK":
             if type(instruction.arg) is not int or not 1 <= instruction.arg <= len(
                 stack
@@ -1478,22 +1473,28 @@ def _render(
                 args = [str(arg) for arg in arguments]
                 breaks = frozenset()
                 if op == "CALL_KW" and keyword_names:
-                    from pydecall.backends.sequence_regions import tuple_load_breaks
-
-                    breaks = tuple_load_breaks(
-                        instructions, index - 2, tuple(args[-len(keyword_names) :])
+                    from pydecall.backends.sequence_regions import (
+                        call_load_breaks,
+                        tuple_load_breaks,
                     )
+
+                    breaks = call_load_breaks(instructions, index - 2, tuple(args))
+                    if not breaks:
+                        # Retain the older exact keyword suffix path when a
+                        # complex positional expression is outside the new leaf.
+                        begin = len(args) - len(keyword_names)
+                        breaks = frozenset(
+                            begin + i
+                            for i in tuple_load_breaks(
+                                instructions, index - 2, tuple(args[begin:])
+                            )
+                        )
                 if keyword_names:
                     begin = len(args) - len(keyword_names)
                     for position, name in enumerate(keyword_names, begin):
                         args[position] = name + "=" + args[position]
                 joined = ", ".join(
-                    (
-                        "\n"
-                        if position - (len(args) - len(keyword_names or ())) in breaks
-                        else ""
-                    )
-                    + arg
+                    ("\n" if position in breaks else "") + arg
                     for position, arg in enumerate(args)
                 )
                 stack.append(f"{function}({joined})")
@@ -1578,7 +1579,7 @@ def _render(
                 builder = stack.pop()
                 if not isinstance(builder, ListBuilder):
                     raise DecompilationError("Tuple conversion is not a list builder")
-                stack.append(_Tuple(builder.parts()))
+                stack.append(_Tuple(builder.parts(), breaks=builder.breaks))
             else:
                 item = stack.pop()
                 if (
@@ -1597,7 +1598,11 @@ def _render(
                     item = Expansion(str(item), constants)
                 else:
                     item = str(item)
-                stack.append(ListBuilder(builder.items + (item,), builder.separator))
+                stack.append(
+                    ListBuilder(
+                        builder.items + (item,), builder.separator, builder.breaks
+                    )
+                )
         elif op == "UNPACK_SEQUENCE":
             from pydecall.backends.loop_bindings import loop_binding
 
