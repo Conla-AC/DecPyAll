@@ -20,6 +20,7 @@ class Handler:
     end: int
     swapped: bool
     raising: bool = False
+    terminal_returns: bool = False
 
 
 def _edge(edges, instructions, start, end, target):
@@ -65,7 +66,9 @@ def _erase_matches(instructions, start, name, store):
     )
 
 
-def _parse_handlers(instructions, offsets, first, cleanup, render):
+def _parse_handlers(
+    instructions, offsets, first, cleanup, render, *, terminal_returns=False
+):
     handlers, edges = [], []
     masked = list(instructions)
     header, cursor = first, first + 1
@@ -162,7 +165,69 @@ def _parse_handlers(instructions, offsets, first, cleanup, render):
             header = cursor = following
             continue
         if len(pops) != 1:
-            raise ValueError("Nonlinear exception handler cleanup not supported")
+            # A terminal conditional suite can duplicate POP_EXCEPT and the
+            # alias erasure for each implicit None return. Prove every leaf
+            # and every protected interval; no arbitrary cleanup is removed.
+            if not terminal_returns or not 2 <= len(pops) <= 16:
+                raise ValueError("Nonlinear exception handler cleanup not supported")
+            leaf_end = following if alias is None else failure
+            if alias is not None:
+                if not _erase_matches(instructions, failure, alias, store) or (
+                    instructions[following - 1].opname,
+                    instructions[following - 1].arg,
+                ) != ("RERAISE", 1):
+                    raise ValueError("Terminal handler alias failure exit differs")
+                _edge(edges, instructions, header, body, cleanup)
+            protected = header if alias is None else body
+            for number, pop in enumerate(pops):
+                cursor = pop + 1
+                if alias is not None:
+                    if not _erase_matches(instructions, cursor, alias, store):
+                        raise ValueError("Terminal handler leaf does not erase alias")
+                    cursor += 3
+                item = instructions[cursor]
+                if item.opname == "RETURN_CONST" and item.argval is None:
+                    cursor += 1
+                elif (
+                    item.opname in _NONE_LOADS
+                    and item.argval is None
+                    and instructions[cursor + 1].opname == "RETURN_VALUE"
+                ):
+                    cursor += 2
+                else:
+                    raise ValueError("Terminal handler leaf is not a None return")
+                limit = pops[number + 1] if number + 1 < len(pops) else leaf_end
+                if cursor > limit or number + 1 == len(pops) and cursor != leaf_end:
+                    raise ValueError("Terminal handler leaves overlap or escape")
+                _edge(
+                    edges,
+                    instructions,
+                    protected,
+                    pop,
+                    cleanup if alias is None else failure,
+                )
+                for index in range(pop, pop + (4 if alias is not None else 1)):
+                    masked[index] = replace(masked[index], opname="NOP")
+                protected = cursor
+            if alias is not None:
+                _edge(edges, instructions, failure, following, cleanup)
+            handlers.append(
+                Handler(
+                    heading,
+                    body,
+                    render_start,
+                    pops[0],
+                    leaf_end,
+                    leaf_end,
+                    False,
+                    False,
+                    True,
+                )
+            )
+            if following == cleanup:
+                break
+            header = cursor = following
+            continue
         pop = pops[0]
         swapped = pop > body and (
             instructions[pop - 1].opname,
@@ -243,7 +308,7 @@ def render_handler_graph(instructions, entries, render, *, held_return=False):
         ):
             raise ValueError("Global exception cleanup not canonical")
         handlers, masked, expected = _parse_handlers(
-            instructions, offsets, first, cleanup, render
+            instructions, offsets, first, cleanup, render, terminal_returns=True
         )
         actual = _merged(
             [
@@ -263,7 +328,7 @@ def render_handler_graph(instructions, entries, render, *, held_return=False):
             tried = render(instructions, start, first)
             outside_signature = None
             for handler in handlers:
-                if handler.raising:
+                if handler.raising or handler.terminal_returns:
                     bodies.append(render(masked, handler.render_start, handler.end))
                     continue
                 if handler.swapped or handler.body == handler.pop:
@@ -286,7 +351,7 @@ def render_handler_graph(instructions, entries, render, *, held_return=False):
         else:
             joins = set()
             for handler in handlers:
-                if handler.raising:
+                if handler.raising or handler.terminal_returns:
                     bodies.append(render(masked, handler.render_start, handler.end))
                     continue
                 join = _join(

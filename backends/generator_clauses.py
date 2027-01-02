@@ -91,6 +91,19 @@ def render_generator_clauses(
             for index in range(body, finish)
             if items[index].opname.startswith("POP_JUMP")
         ]
+        # A COPY-preserving branch belongs to the yielded operand, rather
+        # than a filter that consumes its predicate and resumes the loop.
+        from pydecall.backends.expression_regions import short_circuit_region
+
+        operand_branches = set()
+        for branch in branches:
+            copy = branch - 1
+            if items[copy].opname == "TO_BOOL":
+                copy -= 1
+            if copy >= body and (items[copy].opname, items[copy].arg) == ("COPY", 1):
+                short_circuit_region(items, offsets, copy, finish)
+                operand_branches.add(branch)
+        branches = [branch for branch in branches if branch not in operand_branches]
         element, condition = body, ""
         multiline = False
         if branches:

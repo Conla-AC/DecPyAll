@@ -13,6 +13,46 @@ from pydecall.validation.stdlib_corpus import cataloged_sources
 
 
 class ControlFlowTests(unittest.TestCase):
+    def test_terminal_handler_alias_leaf_identity(self):
+        import types
+        from dataclasses import replace
+
+        from pydecall.backends.exception_graph import _parse_handlers
+        from pydecall.backends.native import _render
+        from pydecall.frontend.instructions import decode_native
+
+        catalog = (
+            Path(__file__).resolve().parents[1] / "data/control-flow-fixtures.json"
+        )
+        source = json.loads(catalog.read_text())["sources"]["terminal_alias_guard"]
+        code = compile(source, "fixture.py", "exec", dont_inherit=True)
+        self.assertIsNotNone(verified_source(code, translate(code)))
+        function = next(c for c in code.co_consts if isinstance(c, types.CodeType))
+        items = decode_native(function).instructions
+        offsets = {item.offset: i for i, item in enumerate(items)}
+        first = next(
+            i for i, item in enumerate(items) if item.opname == "PUSH_EXC_INFO"
+        )
+        cleanup = len(items) - 3
+
+        def render(view, start, end, *, expression=False):
+            return _render(
+                view, offsets, start, end, module=False, expression_only=expression
+            )
+
+        with self.assertRaises(ValueError):
+            _parse_handlers(items, offsets, first, cleanup, render)
+        _parse_handlers(items, offsets, first, cleanup, render, terminal_returns=True)
+        deletes = [i for i, item in enumerate(items) if item.opname == "DELETE_FAST"]
+        self.assertGreaterEqual(len(deletes), 4)
+        for i in deletes:
+            damaged = list(items)
+            damaged[i] = replace(items[i], argval="other")
+            with self.subTest(alias_exit=i), self.assertRaises(ValueError):
+                _parse_handlers(
+                    damaged, offsets, first, cleanup, render, terminal_returns=True
+                )
+
     def test_call_argument_lines_require_matching_bounded_suffix(self):
         import types
         from dataclasses import replace
