@@ -15,6 +15,7 @@ class Expansion:
 class ListBuilder:
     items: tuple
     separator: str = ", "
+    breaks: frozenset[int] = frozenset()
 
     def parts(self):
         return tuple(
@@ -27,7 +28,84 @@ class ListBuilder:
             constants = self.items[0].constants
             if constants is not None and len(constants) >= 3:
                 return "[" + self.separator.join(constants) + "]"
-        return "[" + self.separator.join(self.parts()) + "]"
+        return (
+            "["
+            + "".join(
+                ((",\n" if i in self.breaks else self.separator) if i else "") + part
+                for i, part in enumerate(self.parts())
+            )
+            + "]"
+        )
+
+
+def call_load_breaks(instructions, stop, values):
+    """Retain unfused local pairs across simple argument expression boundaries.
+
+    Match the actual argument values back to a bounded suffix of local/constant
+    loads and plain attribute chains. Calls, branches and stack mutations are
+    deliberately outside this recognizer; they retain the normal rendering.
+    """
+    spans = []
+    cursor = stop
+    remaining = len(values)
+    budget = 256
+    while remaining and cursor and budget:
+        budget -= 1
+        cursor -= 1
+        last = cursor
+        item = instructions[cursor]
+        attributes = []
+        while item.opname == "LOAD_ATTR" and not (item.arg & 1):
+            if not cursor or not budget:
+                return frozenset()
+            attributes.append(item.argval)
+            cursor -= 1
+            budget -= 1
+            item = instructions[cursor]
+        if item.opname in {"LOAD_FAST", "LOAD_FAST_BORROW", "LOAD_FAST_CHECK"}:
+            names = (item.argval,)
+        elif (
+            item.opname in {"LOAD_FAST_LOAD_FAST", "LOAD_FAST_BORROW_LOAD_FAST_BORROW"}
+            and not attributes
+        ):
+            names = item.argval
+        elif (
+            item.opname in {"LOAD_CONST", "LOAD_SMALL_INT", "LOAD_COMMON_CONSTANT"}
+            and not attributes
+        ):
+            names = (repr(item.argval),)
+        else:
+            return frozenset()
+        if attributes:
+            value = names[0]
+            for attribute in reversed(attributes):
+                value = f"({value}).{attribute}"
+            names = (value,)
+        if (
+            remaining < len(names)
+            or values[remaining - len(names) : remaining] != names
+        ):
+            return frozenset()
+        remaining -= len(names)
+        spans.append((remaining, cursor, last))
+    if remaining:
+        return frozenset()
+    local = {
+        "LOAD_FAST",
+        "LOAD_FAST_BORROW",
+        "LOAD_FAST_CHECK",
+        "LOAD_FAST_LOAD_FAST",
+        "LOAD_FAST_BORROW_LOAD_FAST_BORROW",
+    }
+    return frozenset(
+        offset
+        for (offset, start, _), (_, _, previous) in zip(spans, spans[1:])
+        if instructions[start].opname in local
+        and instructions[previous].opname in local
+        and instructions[start].source_line is not None
+        and instructions[previous].source_line is not None
+        and instructions[start].source_line != instructions[previous].source_line
+    )
 
 
 def tuple_load_breaks(instructions, stop, values):
